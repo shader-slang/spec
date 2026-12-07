@@ -79,7 +79,9 @@ The following integer types are defined:
 | `uint`, `uint32_t`   | 32-bit unsigned integer |
 | `uint64_t`           | 64-bit unsigned integer |
 
-All arithmetic operations on signed and unsigned integers wrap on overflow.
+All arithmetic operations on signed and unsigned integers wrap on overflow, except for overflowing integer
+division and remainder, whose behavior is [unspecified](basics-behavior.md#classification). Integer division
+and remainder by 0 are [undefined behavior](basics-behavior.md#classification).
 
 All target platforms support the `int`/`int32_t` and `uint`/`uint32_t` types. The support for other types depends on the target and target capabilities. See [target platforms](https://docs.shader-slang.org/en/latest/external/slang/docs/target-compatibility.html) for details.
 

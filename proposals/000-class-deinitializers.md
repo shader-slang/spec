@@ -143,9 +143,8 @@ What a programmer needs to know:
   program runs and to end the program.
 - **Local variables hold their objects until the end of their scope.** The variables of a scope
   are released in the reverse order of their declarations, at the point where a `defer` statement
-  would run. Assigning a variable releases what it held before. A variable whose type is an
-  interface, or depends on a generic type parameter, may release its object earlier, any time
-  after its last use.
+  would run. Assigning a variable releases what it held before. The rule is the same whatever
+  the type of the variable is, including an interface type and a generic type parameter.
 - **Temporaries are released as soon as the expression that uses them is done.**
 - **Cycles are not collected**, and global variables are not released when the program ends.
 
@@ -326,9 +325,12 @@ the full expression that contains it. It is released before the next statement r
 temporary in the condition of an `if` statement before the body runs. Where exactly inside the
 full expression the release happens is unspecified.
 
-**[L8] Parameters and arguments.** A function does not release its parameters. The caller keeps
-each argument alive for the whole call, even if the callee overwrites the variable or field that
-the argument was read from.
+**[L8] Parameters and arguments.** The caller keeps each argument alive for the whole call, even
+if the callee overwrites the variable or field that the argument was read from. Inside the
+callee, a parameter that is received by value is a local variable ([L1]) of the function body,
+declared before the variables of the body. A reference that the callee assigns to the parameter,
+or to a part of it, is therefore released when the function returns, after the variables of the
+body.
 
 **[L9] Returning.** `return e` gives the caller a reference of its own. Returning the value of a
 local variable therefore does not destroy the object: the caller holds it when the variable is
@@ -349,13 +351,6 @@ object declares a deinitializer, or when the object holds, directly or through o
 reference to an object of such a class or a reference to a COM interface. When destroying the
 objects that a variable holds cannot run code of the program, the variable may be released
 earlier than [L1] and [L3] say, at any point after its last use.
-
-**[L13] Variables of a generic or an interface type.** A local variable whose type is an
-interface type, or depends on a generic type parameter, may also be released earlier than [L1]
-and [L3] say, at any point after its last use. The same holds for a reference that a function
-stores into a parameter that it received by value; the scope of a parameter is the body of the
-function. In both cases the reference is released no later than [L1] and [L3] say, and a
-program must not depend on where in that range it happens.
 
 ### Objects that are never destroyed
 
@@ -380,9 +375,7 @@ counts as observable for [L12], because releasing the reference can run arbitrar
 that imports a class destroys its objects exactly as the defining module does.
 
 **[T1] Targets.** Deinitializers add no requirement of their own: they work wherever objects of
-classes do. On a target that does not support them, a local variable that holds a class
-reference is a use of the class even when the code never reads the variable, since the variable
-holds its value until its scope ends.
+classes do.
 
 ### What this proposal leaves out
 
@@ -420,6 +413,12 @@ this proposal. It makes guard objects unusable without an explicit "keep alive" 
 the order of deinitializers depend on optimization. The proposal ties lifetimes to scopes where a
 program can tell the difference and keeps the early release where it cannot ([L12]), so code that
 does not use deinitializers pays nothing for them.
+
+**Weaker rules for generic code.** A variable whose type is an interface or a generic type
+parameter could be allowed to release its object any time after its last use, or a generic could
+be required to declare that it accepts class types. Either way, a guard would behave differently
+depending on whether the code around it is generic. The proposal has one rule for every local
+variable.
 
 **Specifying the order in which fields and nested objects are destroyed.** C++ destroys the
 members of an object in the reverse order of their declarations, each one completely before the

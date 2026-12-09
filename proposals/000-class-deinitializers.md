@@ -143,7 +143,9 @@ What a programmer needs to know:
   program runs and to end the program.
 - **Local variables hold their objects until the end of their scope.** The variables of a scope
   are released in the reverse order of their declarations, at the point where a `defer` statement
-  would run. Assigning a variable releases what it held before.
+  would run. Assigning a variable releases what it held before. A variable whose type is an
+  interface, or depends on a generic type parameter, may release its object earlier, any time
+  after its last use.
 - **Temporaries are released as soon as the expression that uses them is done.**
 - **Cycles are not collected**, and global variables are not released when the program ends.
 
@@ -348,15 +350,12 @@ reference to an object of such a class or a reference to a COM interface. When d
 objects that a variable holds cannot run code of the program, the variable may be released
 earlier than [L1] and [L3] say, at any point after its last use.
 
-**[L13] Holders with a weaker guarantee.** The following are released at an unspecified point
-between their last use and the end of the function, rather than at the end of a scope:
-
-- a local variable whose declared type is a generic type parameter or an interface type;
-- a reference that a function stores into a parameter of a struct type that it received by
-  value.
-
-A program must not depend on the exact point. A later revision may give these the lifetime of
-[L1].
+**[L13] Variables of a generic or an interface type.** A local variable whose type is an
+interface type, or depends on a generic type parameter, may also be released earlier than [L1]
+and [L3] say, at any point after its last use. The same holds for a reference that a function
+stores into a parameter that it received by value; the scope of a parameter is the body of the
+function. In both cases the reference is released no later than [L1] and [L3] say, and a
+program must not depend on where in that range it happens.
 
 ### Objects that are never destroyed
 

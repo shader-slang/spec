@@ -27,9 +27,22 @@ Slang classifies the observable behavior of a program as follows:
    required. Examples of unspecified behavior:
    - The bit-exact formulae for texture sampling algorithms
    - Memory layouts of opaque types and their underlying data
+   - Overflowing integer division and remainder using the
+     [built-in division and remainder operators](expressions-operators.md#built-in-operators-arithmetic-scalar).
+     For example: `-2147483648 / -1` and `-2147483648 % -1`.
+   - Bitwise left/right shift with an out-of-bounds shift amount using the
+     [built-in bitwise shift operators](expressions-operators.md#built-in-operators-logical-scalar). For
+     example: `1 << 32`.
 4. **Undefined.** The program behavior is undefined. No guarantees are made. Possible results include a
    program crash; data corruption; and differing computational results depending on optimization level, target
    language/driver/device, or timing. Examples of undefined behavior:
    - Data race
    - Out-of-bounds memory access
    - Application use of Slang internal language features
+   - Integer division and remainder by zero using the
+     [built-in division and remainder operators](expressions-operators.md#built-in-operators-arithmetic-scalar).
+
+> 📝 **Remark:** Even if Slang defines the program behavior as _target-defined_, _i.e._,
+> implementation-defined or unspecified, a target may define that behavior as _undefined_. For example, the
+> behavior of a program containing an out-of-bounds bit shift or an overflowing integer division is
+> unspecified in Slang, but the C++ target further specifies the program behavior as undefined.

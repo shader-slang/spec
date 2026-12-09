@@ -23,9 +23,9 @@ Slang operators come in the following forms:
 - **Other operators** — Function call, generic application, subscript, member access, scope
 
 <a id="built-in-operators"></a>
-
 ## Built-in Operators
 
+<a id="built-in-operators-arithmetic-scalar"></a>
 ### Arithmetic Operators (scalar)
 
 | Operator  | Operator function                       | Description                                       |
@@ -63,11 +63,20 @@ Description:
   See [IArithmetic.mul](https://docs.shader-slang.org/en/latest/external/core-module-reference/interfaces/iarithmetic-01/mul.html) for details.
 - The **division** operator divides `lhs` by `rhs`.
   See [IArithmetic.div](https://docs.shader-slang.org/en/latest/external/core-module-reference/interfaces/iarithmetic-01/div.html) for details.
+  - Integer division by 0 is [undefined behavior](basics-behavior.md#classification).
+  - Overflowing integer division is [unspecified behavior](basics-behavior.md#classification).
 - The **remainder** operator returns the remainder of `lhs` by `rhs` division such that
   `rem = lhs - n * rhs` where `n` is an integer and `abs(rem)` < `abs(rhs)`. The sign of remainder matches the
   sign of `lhs`. That is, `lhs % rhs == lhs - trunc(lhs / rhs) * rhs`.
   See [IArithmetic.mod](https://docs.shader-slang.org/en/latest/external/core-module-reference/interfaces/iarithmetic-01/mod.html) for details.
+  - Integer remainder by 0 is [undefined behavior](basics-behavior.md#classification).
+  - Overflowing integer remainder is [unspecified behavior](basics-behavior.md#classification).
 
+> 📝 **Remark:** A division overflows on signed integer types when the dividend is the minimum representable
+> value of the type and the divisor is -1. For example, `-2147483648 / -1` overflows, since `2147483648` is not
+> representable by `int`. The values of `-2147483648 / -1` and `-2147483648 % -1` are target-defined.
+
+<a id="built-in-operators-logical-scalar"></a>
 ### Logical Operators (scalar)
 
 | Operator  | Operator function                   | Description                                  |
@@ -110,15 +119,22 @@ Description:
   See [ILogical.bitXor](https://docs.shader-slang.org/en/latest/external/core-module-reference/interfaces/ilogical-01/bitxor-3.html) for details.
 - The **bitwise left shift** operator shifts all bits in `lhs` left by `amount`.
   See [ILogical.shl](https://docs.shader-slang.org/en/latest/external/core-module-reference/interfaces/ilogical-01/shl.html) for details.
+  - When `amount` is negative or at least the bit width of `lhs`, the behavior is
+    [unspecified](basics-behavior.md#classification).
 - The **bitwise right shift** operator shifts all bits in `lhs` right by `amount`.
   See [ILogical.shr](https://docs.shader-slang.org/en/latest/external/core-module-reference/interfaces/ilogical-01/shr.html) for details.
+  - When `amount` is negative or at least the bit width of `lhs`, the behavior is
+    [unspecified](basics-behavior.md#classification).
+
+> 📝 **Remark:** The values of the following bit shifts are target-defined: `uint(1) << 999`, `uint(1) << 32`,
+> `uint8_t(1) << 8`, `int(1) >> -1`. Targets have varying semantics for dealing with out-of-bounds shift
+> amounts. Notably, in C++, such shifts are undefined.
 
 The `&&` and `||` operators short-circuit when their operands are scalars: the right-hand operand is evaluated
 only when it can affect the result. That is, in `lhs && rhs`, `rhs` is evaluated only when `lhs` is `true`. In
 `lhs || rhs`, `rhs` is evaluated only when `lhs` is `false`. When the operands are vectors or matrices, `&&`
 and `||` do not short-circuit and evaluate both operands element-wise. Short-circuiting can be disabled
 globally with the `-disable-short-circuit` compiler option.
-
 
 ### Comparison Operators (scalar)
 

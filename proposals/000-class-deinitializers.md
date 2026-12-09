@@ -89,8 +89,9 @@ allows resurrection. CPython bounds the nesting of deallocations (its "trashcan"
 that freeing a deeply nested structure does not overflow the stack; objects beyond the bound are
 deallocated later.
 
-This proposal follows Swift for the declaration and for the run-time check of an escaping
-reference, and C++ for lifetimes that follow scopes. Like CPython, it does not let the depth of
+This proposal follows Swift for the declaration and C++ for lifetimes that follow scopes. It
+recommends Swift's run-time check of an escaping reference to implementations, without requiring
+it. Like CPython, it does not let the depth of
 an object graph limit destruction.
 
 Proposed Approach
@@ -136,8 +137,10 @@ What a programmer needs to know:
   the fields of an object are released is unspecified. Objects may be nested to any depth, such
   as a long linked list, and are still destroyed without running out of stack.
 - **`this` must not outlive the deinitializer.** The deinitializer may use `this` like any method
-  does, but when it returns, nothing may still refer to the object. Storing `this` in a global
-  variable or in another object is an error that is detected when the program runs, and ends it.
+  does, but when it returns, nothing may still refer to the object. A deinitializer that leaves
+  `this` in a global variable or in another object is an error in the program. The language does
+  not guarantee what happens then; an implementation is encouraged to detect the error when the
+  program runs and to end the program.
 - **Local variables hold their objects until the end of their scope.** The variables of a scope
   are released in the reverse order of their declarations, at the point where a `defer` statement
   would run. Assigning a variable releases what it held before.
@@ -204,8 +207,8 @@ an error. An error thrown inside the block must be caught inside the block: a `t
 without an enclosing handler in the deinitializer is an error, because there is no caller to
 propagate to.
 
-**[D8]** A class that declares no deinitializer is destroyed in the same way, without the steps
-that concern the deinitializer.
+**[D8]** A class that declares no deinitializer is destroyed in the same way, without the step
+that runs the deinitializer.
 
 ### Destroy
 
@@ -220,11 +223,10 @@ Rule [X7] covers a release that happens while another object is being destroyed.
 **[X2] Steps.** Destroying an object performs these steps in order:
 
 1. The deinitializer of the class runs, with `this` referring to the object.
-2. The escape check of rule [X6] is performed.
-3. The references that the fields of the object hold are released.
-4. The object is freed.
+2. The references that the fields of the object hold are released.
+3. The object is freed.
 
-For a class without a deinitializer, steps 1 and 2 do nothing.
+For a class without a deinitializer, step 1 does nothing.
 
 **[X3] The deinitializer sees a complete object.** Because the fields are released after the
 deinitializer has run, every field still holds its value during step 1, and every object that a
@@ -240,18 +242,21 @@ It may even store `this` in a global variable, provided that the reference is go
 time the deinitializer returns.
 
 **[X6] No reference may escape.** When the deinitializer returns, no holder may hold a reference
-to the object. If one does, for example because the deinitializer stored `this` in a global
-variable or in a field of another object, that is a fatal run-time error: the program ends with
-an error message that names the class, and reports failure to its environment. Destroy stops at
-that point. The fields of the object are not released, the object is not freed, since something
-still refers to it, and no further code of the program runs.
+to the object. A deinitializer that stores `this` in a global variable or in a field of another
+object, and leaves it there, violates this rule. The rule is a requirement on the program: this
+proposal does not guarantee what happens when a program violates it.
 
-There is no "resurrection": an object whose destroy has begun cannot become an ordinary live
-object again. The error cannot be detected at compile time in general, because any function that
-the deinitializer passes `this` to may store it.
+An implementation is encouraged to detect the violation when the deinitializer returns, and to
+end the program with an error message that names the class, rather than to free an object that
+something still refers to. This is a recommendation, not a guarantee that a program can rely
+on.
+
+There is no "resurrection": an object whose destroy has begun never becomes an ordinary live
+object again. The violation cannot be detected at compile time in general, because any function
+that the deinitializer passes `this` to may store it.
 
 **[X7] Destroy inside destroy.** A release that happens while an object is being destroyed,
-whether in its deinitializer or in step 3, can release the last reference to another object,
+whether in its deinitializer or in step 2, can release the last reference to another object,
 which is then destroyed as well. Two things are guaranteed:
 
 - **The deinitializer of an object runs before the fields of the object are released.** It
@@ -329,7 +334,7 @@ released. A returned reference that the caller does not store is a temporary of 
 ([L7]).
 
 **[L10] Fields and global variables.** A field holds its reference until it is assigned or the
-object that contains it is destroyed ([X2], step 3). A global variable holds its reference until
+object that contains it is destroyed ([X2], step 2). A global variable holds its reference until
 it is assigned.
 
 **[L11] Aggregates.** A variable of a struct, tuple, array or `Optional` type releases every
@@ -395,18 +400,21 @@ parameter list suggests that arguments can be passed and that the function can b
 neither is true. Swift made the same choice. `~ClassName()` would be familiar from C++ but
 repeats the name of the class, which `__init` does not do either.
 
-**A compile-time check instead of a run-time error for an escaping `this`.** To reject every
-deinitializer that could let `this` escape, the compiler would have to reject every call that
-passes `this` to a function, including method calls, or track ownership through function
-signatures, which Slang does not have. The cost of the run-time check is negligible.
+**A compile-time check for an escaping `this`.** To reject every deinitializer that could let
+`this` escape, the compiler would have to reject every call that passes `this` to a function,
+including method calls, or track ownership through function signatures, which Slang does not
+have.
+
+**Guaranteeing a run-time error for an escaping `this`.** Swift ends the program when a
+deinitializer leaves a reference to the object behind, and this proposal recommends the same.
+Making it a guarantee would oblige every implementation, on every target, to perform the check
+and to end the program in a specified way, and programs do not need that: a correct program
+never violates the rule. The proposal therefore states the requirement on the program and
+leaves the response to the implementation.
 
 **Resurrection.** C# and Python let an object survive its finalizer if a reference to it was
 stored. The object has then been deinitialized, so its resources are gone, and it is still
 reachable; the finalizer either runs a second time later or never again, and both surprise.
-Ending the program is the outcome that cannot leave it in a half-valid state.
-
-**Leaving the escape undefined.** As in C++, the stored reference would simply dangle. That gives
-a memory-safety hole in exchange for a saving that is negligible.
 
 **Releasing after the last use everywhere.** This is what Swift does and what Slang did before
 this proposal. It makes guard objects unusable without an explicit "keep alive" call, and makes

@@ -145,7 +145,10 @@ What a programmer needs to know:
   are released in the reverse order of their declarations, at the point where a `defer` statement
   would run. Assigning a variable releases what it held before. The rule is the same whatever
   the type of the variable is, including an interface type and a generic type parameter.
-- **Temporaries are released as soon as the expression that uses them is done.**
+- **Temporaries live until the end of the full expression.** A value that no variable holds,
+  such as the result of a call that is used as an operand, is released when the whole
+  expression around it has been evaluated, as in C++. In `useHandle(makeFile().handle)` the
+  file is still open while `useHandle` runs.
 - **Cycles are not collected**, and global variables are not released when the program ends.
 
 Detailed Explanation
@@ -319,11 +322,33 @@ references it held; they are released no later than when the callee stores the n
 both hold a reference, and the object stays alive until both have released it.
 
 **[L7] Temporaries.** A reference that an expression produces and that no variable, field or
-other location takes over, such as the result of a call that is used as an argument or is
-ignored, is released when its last use is done, and no later than the end of the evaluation of
-the full expression that contains it. It is released before the next statement runs, and a
-temporary in the condition of an `if` statement before the body runs. Where exactly inside the
-full expression the release happens is unspecified.
+other location takes over is a temporary: for example the result of a call, of a `new`
+expression or of the getter of a property that is used as an operand of another expression, or
+is ignored. A temporary is released when the full expression that contains it has been
+evaluated, and not before. The temporaries of a full expression are released in the reverse
+order of their creation.
+
+A full expression is an expression that is not an operand of another expression: the expression
+of an expression statement, the initial value of a variable, the operand of `return` or `throw`,
+the condition of an `if`, `while`, `do` or `switch` statement, and the condition and the step
+of a `for` statement. A default value of a parameter is evaluated as part of the full
+expression that contains the call. It follows that:
+
+- a temporary is released before the next statement runs;
+- a temporary of a condition is released before the body runs, and for a loop each time the
+  condition has been evaluated;
+- the temporaries of the operand of `return` are released when the value to return has been
+  computed, before the `defer` statements of the function run and its variables are released
+  ([L1]);
+- an operand of `?:`, `&&` or `||` that is not evaluated creates no temporary, and the
+  temporaries of one that is evaluated are released at the end of the full expression like
+  those of any other operand;
+- when an error is thrown out of a full expression, the temporaries that it has created are
+  released on the way out.
+
+A temporary that the pattern of an `expand` expression creates is released no later than the
+end of the full expression. Whether it is released before that, once the element that it was
+created for has been computed, is unspecified.
 
 **[L8] Parameters and arguments.** The caller keeps each argument alive for the whole call, even
 if the callee overwrites the variable or field that the argument was read from. Inside the
@@ -349,8 +374,8 @@ unspecified.
 destroyed only if destroying it runs code of the program. That is the case when the class of the
 object declares a deinitializer, or when the object holds, directly or through other objects, a
 reference to an object of such a class or a reference to a COM interface. When destroying the
-objects that a variable holds cannot run code of the program, the variable may be released
-earlier than [L1] and [L3] say, at any point after its last use.
+objects that a variable or a temporary holds cannot run code of the program, it may be released
+earlier than [L1], [L3] and [L7] say, at any point after its last use.
 
 ### Objects that are never destroyed
 
@@ -413,6 +438,12 @@ this proposal. It makes guard objects unusable without an explicit "keep alive" 
 the order of deinitializers depend on optimization. The proposal ties lifetimes to scopes where a
 program can tell the difference and keeps the early release where it cannot ([L12]), so code that
 does not use deinitializers pays nothing for them.
+
+**Releasing a temporary after its last use.** A temporary could be released as soon as the
+expression is done with it. `useHandle(makeFile().handle)` would then close the file before
+`useHandle` runs, because reading `handle` is the last use of the object. A class that wraps a
+native handle invites exactly this code, so the proposal follows C++ and keeps every temporary
+until the end of the full expression.
 
 **Weaker rules for generic code.** A variable whose type is an interface or a generic type
 parameter could be allowed to release its object any time after its last use, or a generic could

@@ -1,4 +1,4 @@
-SP #000: Class deinitializers
+SP #042: Class deinitializers
 =================
 
 This proposal adds *deinitializers* to classes. A class may declare a `__deinit` block, and the

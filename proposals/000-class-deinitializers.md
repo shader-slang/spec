@@ -148,7 +148,9 @@ What a programmer needs to know:
 - **Temporaries live until the end of the full expression.** A value that no variable holds,
   such as the result of a call that is used as an operand, is released when the whole
   expression around it has been evaluated, as in C++. In `useHandle(makeFile().handle)` the
-  file is still open while `useHandle` runs.
+  file is still open while `useHandle` runs. The exceptions are the temporaries of an operand
+  that is evaluated conditionally and of the pattern of an `expand`: they are released as soon
+  as that operand or that element has been computed.
 - **Cycles are not collected**, and global variables are not released when the program ends.
 
 Detailed Explanation
@@ -325,8 +327,8 @@ both hold a reference, and the object stays alive until both have released it.
 other location takes over is a temporary: for example the result of a call, of a `new`
 expression or of the getter of a property that is used as an operand of another expression, or
 is ignored. A temporary is released when the full expression that contains it has been
-evaluated, and not before. The temporaries of a full expression are released in the reverse
-order of their creation.
+evaluated, and not before; the two exceptions follow below. The temporaries of a full
+expression are released in the reverse order of their creation.
 
 A full expression is an expression that is not an operand of another expression: the expression
 of an expression statement, the initial value of a variable, the operand of `return` or `throw`,
@@ -340,15 +342,22 @@ expression that contains the call. It follows that:
 - the temporaries of the operand of `return` are released when the value to return has been
   computed, before the `defer` statements of the function run and its variables are released
   ([L1]);
-- an operand of `?:`, `&&` or `||` that is not evaluated creates no temporary, and the
-  temporaries of one that is evaluated are released at the end of the full expression like
-  those of any other operand;
 - when an error is thrown out of a full expression, the temporaries that it has created are
   released on the way out.
 
-A temporary that the pattern of an `expand` expression creates is released no later than the
-end of the full expression. Whether it is released before that, once the element that it was
-created for has been computed, is unspecified.
+Two kinds of temporaries are released before the end of the full expression:
+
+- **Operands that are evaluated conditionally.** The second and the third operand of `?:` and
+  the right operand of `&&` and `||` are evaluated only on some paths, and an operand that is
+  not evaluated creates no temporary. A temporary that is created while such an operand is
+  evaluated is released when that operand has been evaluated: in
+  `useHandle(flag ? makeFile().handle : 0)` the file is closed before `useHandle` runs. The
+  value of the operand itself is not released there. It becomes the value of the `?:`
+  expression, and when it is a temporary, it lives until the end of the full expression: in
+  `useHandle((flag ? makeFile() : other).handle)` the file is open while `useHandle` runs.
+- **Patterns of `expand`.** The pattern of an `expand` expression is evaluated once for each
+  element of the pack. A temporary that the pattern creates while it computes an element is
+  released when that element has been computed.
 
 **[L8] Parameters and arguments.** The caller keeps each argument alive for the whole call, even
 if the callee overwrites the variable or field that the argument was read from. Inside the
@@ -442,8 +451,16 @@ does not use deinitializers pays nothing for them.
 **Releasing a temporary after its last use.** A temporary could be released as soon as the
 expression is done with it. `useHandle(makeFile().handle)` would then close the file before
 `useHandle` runs, because reading `handle` is the last use of the object. A class that wraps a
-native handle invites exactly this code, so the proposal follows C++ and keeps every temporary
+native handle invites exactly this code, so the proposal follows C++ and keeps a temporary
 until the end of the full expression.
+
+**Keeping the temporaries of conditional operands and of `expand` patterns until the end of the
+full expression.** C++ does this for `?:`, `&&` and `||`. Which of these temporaries exist at
+the end of the full expression, and for `expand` how many, is known only when the program runs,
+so every such expression would have to record what it evaluated, also in code that turns out
+to hold no class reference. Releasing them when the operand or the element has been computed
+needs no record. What a program loses is small: a temporary that is created inside such an
+operand and is still needed after it can be given a name in a variable.
 
 **Weaker rules for generic code.** A variable whose type is an interface or a generic type
 parameter could be allowed to release its object any time after its last use, or a generic could

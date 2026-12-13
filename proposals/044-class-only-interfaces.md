@@ -141,7 +141,8 @@ What a programmer needs to know:
 - **Lifetimes.** A value of a class-only interface type keeps its object alive like any other
   reference.
 - **Generics.** A type parameter constrained with `T : IClass`, or with any class-only
-  interface, accepts classes only.
+  interface, accepts classes only. A class-only interface type is not a type argument itself:
+  `Box<Circle>` is allowed and `Box<IShape>` is an error.
 - **Other interfaces do not change.** An interface that does not inherit from `IClass` keeps the
   meaning that it has today.
 
@@ -338,6 +339,33 @@ constraint `T : IClass` accepts every class and nothing else.
 
 **[G2]** A member of `I` that is accessed through a value of type `T` has the receiver that
 [I5] describes.
+
+**[G3] Type arguments.** It is an error for a class-only interface type to be a type argument
+of a generic that a program declares, whether the argument is written or inferred. A generic is
+specialized for its type arguments when the program is compiled, and the class of the object
+that a value of a class-only interface type refers to is known only when the program runs.
+
+```slang
+struct Box<T> { T value; }
+T first<T>(T values[2]) { return values[0]; }
+
+void test(IShape shapes[2], Circle circles[2])
+{
+    Box<IShape> a;              // error
+    let b = first(shapes);      // error: `T` is inferred as `IShape`
+    Box<Circle> c;              // allowed
+    let d = first(circles);     // allowed
+}
+```
+
+The types of [V8] are not generics that a program declares: `Optional<IShape>`, an array of
+`IShape` and a tuple with an element of type `IShape` are allowed. A type that holds a value of
+a class-only interface type, such as `Optional<IShape>` or a struct with a field of type
+`IShape`, can be a type argument.
+
+This proposal does not change what happens when a value of an interface type is passed to a
+parameter whose type is a type parameter, as in `T pass<T>(T value)` called with a value of type
+`IShape`. The rules that apply to a value of an ordinary interface type apply there.
 
 ### Modules and targets
 

@@ -15,7 +15,7 @@ Status
 
 Status: Design Review
 
-Implementation: in progress
+Implementation: [PR 15100](https://github.com/shader-slang/slang/pull/15100)
 
 Author: Yong He
 
@@ -230,6 +230,28 @@ may conform to interfaces of both kinds.
 implement an ordinary interface. It has no meaning for a class-only interface ([V7]), and it is
 an error to write it on one.
 
+**[I9] `dyn`.** [SP #024](024-any-dyn-types.md) adds the `dyn` qualifier for an interface whose
+values choose their implementation when the program runs. `IClass` is a `dyn` interface, so a
+class-only interface may be declared `dyn`, and a variable of type `dyn IClass` can refer to any
+object. The rules of SP #024 for the declaration of a `dyn` interface apply to a `dyn`
+class-only interface. The rules of SP #024 for a type that conforms to a `dyn` interface do not
+apply to a class that conforms to a class-only interface: they exist because a value of an
+ordinary interface type holds a copy of a value of the conforming type, and a value of a
+class-only interface type holds a reference ([V1]).
+
+```slang
+dyn interface IShape : IClass
+{
+    float area();
+}
+
+class TexturedShape : IShape    // allowed, although the class has a field of an opaque type
+{
+    Texture2D texture;
+    float area() { return 2.0f; }
+}
+```
+
 ### Values of a class-only interface type
 
 In the rules of this section, `I` is a class-only interface.
@@ -300,6 +322,12 @@ class Pair : INode
 **[V8] Where a value can be stored.** A value of type `I` can be stored wherever a value of a
 class type can: in a local or global variable, in a parameter, in the result of a function, in a
 field of a struct or a class, in an element of an array or a tuple, and in an `Optional`.
+
+**[V9] No `reinterpret`.** It is an error for a value of type `I` to be the operand or the result
+of `reinterpret`. A `reinterpret` gives the bytes of a value another type, and a reference
+cannot be given a type that its object does not have. The same holds for a value of a class
+type, except that a `reinterpret` from a class type to the same class type is allowed and
+changes nothing.
 
 ### Generics
 

@@ -2,14 +2,16 @@ SP #045: The `collections` module
 =================
 
 This proposal adds a standard module, `collections`, with two containers for code that runs on
-the host: `ArrayList<T>`, a list that grows as elements are added, and `Dictionary<K, V>`, a
-table that finds a value by its key. A container is a *value*, like a struct or an array: a copy
-of a container has its own elements, and a function cannot change a container of its caller
-unless the caller passes it as `inout`. Copying a container takes constant time, because the
-elements are copied only when one of the copies is changed afterwards.
+the host: `ArrayList<T>`, a list that grows as elements are appended, and `Dictionary<K, V>`, a
+table that finds a value by its key and keeps its entries in the order in which they were
+added. A container is a *value*, like a struct or an array: a copy of a container has its own
+elements, and a function cannot change a container of its caller unless the caller passes it as
+`inout` or `out`. Copying a container takes constant time, because the elements are copied only
+when one of the copies is changed afterwards.
 
-The proposal also adds the interface `IHashable`, which a type implements so that its values can
-be the keys of a dictionary.
+The proposal also adds the interface `IHashable`, to which a type conforms so that its values
+can be the keys of a dictionary. The builtin scalar types, enum types, `String`, class types and
+the containers conform, and the compiler writes the conformance of a struct from its fields.
 
 Status
 ------
@@ -23,7 +25,7 @@ Implementation: [PR 15193](https://github.com/shader-slang/slang/pull/15193),
 
 Author: Yong He
 
-Reviewer: TBD
+Reviewer: Theresa Foley
 
 Background
 ----------
@@ -45,12 +47,14 @@ A list that behaved like a reference would be the only aggregate for which this 
 
 ```slang
 var b = a;
-b.add(1);
+b.append(1);
 ```
 
 **Values are copied all the time.** Passing an argument, returning a result and storing a field
-all copy. The language has no way to move a value or to lend it for the duration of a call. If
-every copy of a list copied all of its elements, passing a list to a function that only reads it
+all copy. A program cannot ask for a value to be moved, and cannot lend one for the duration of
+a call. The compiler transfers a value without a copy where the language says so, as for an
+`out` parameter, and it is free to pass an `inout` argument by copying it in and out. If every
+copy of a list copied all of its elements, passing a list to a function that only reads it
 would take time proportional to its length.
 
 Related Work
@@ -59,9 +63,11 @@ Related Work
 **Swift** has `Array` and `Dictionary` as structs with value semantics. They are implemented
 with copy on write: a copy shares the storage of the original, and the first mutation of either
 copies the storage if it is still shared. The standard library exposes the test that this needs
-as `isKnownUniquelyReferenced`. A key type conforms to `Hashable`, which refines `Equatable`. An
-index that is out of range ends the program. The order of the entries of a `Dictionary` is
-unspecified.
+as `isKnownUniquelyReferenced`. A key type conforms to `Hashable`, which refines `Equatable`,
+and the compiler writes the conformance of a struct whose stored properties all conform. The
+subscript of a `Dictionary` returns an optional value, and assigning `nil` to it removes the
+entry. An index of an `Array` that is out of range ends the program. The order of the entries
+of a `Dictionary` is unspecified.
 
 **C++** has `std::vector` and `std::unordered_map` as values whose copy constructor copies every
 element right away. Programs avoid the cost with references and moves. A key needs `std::hash`
@@ -75,12 +81,16 @@ because `NaN` is not equal to itself, and so cannot be keys.
 
 **C#, Java and Python** make lists and dictionaries reference types: an assignment makes a
 second reference to the same container. Keys provide `GetHashCode` and `Equals`, `hashCode` and
-`equals`, or `__hash__` and `__eq__`. A Python `dict` keeps its entries in the order of their
-insertion; the hash tables of C# and Java promise no order.
+`equals`, or `__hash__` and `__eq__`; unless a class says otherwise, two references are the same
+key when they refer to the same object. Java's `Double.equals` does not compare two values as
+numbers: a `NaN` equals itself and `0.0` differs from `-0.0`, so that every value is a key that
+can be found again. A Python `dict` keeps its entries in the order of their insertion; the hash
+tables of C# and Java promise no order.
 
-This proposal follows Swift: containers are values, and the copy of the elements is deferred.
-Slang has neither moves nor borrows, so the approaches of C++ and Rust would make every argument
-of a container type expensive.
+This proposal follows Swift: containers are values, the copy of the elements is deferred, and
+the subscript of a dictionary returns an optional value. It follows Python in keeping the
+entries of a dictionary in order. A Slang program can neither move a value nor lend it, so the
+approaches of C++ and Rust would make every argument of a container type expensive.
 
 Proposed Approach
 -----------------
@@ -93,28 +103,32 @@ import slang.collections;
 float average(ArrayList<float> samples)
 {
     float sum = 0;
-    for (int i = 0; i < samples.getCount(); i++)
+    for (int i = 0; i < samples.count; i++)
         sum += samples[i];
-    return sum / samples.getCount();
+    return sum / samples.count;
 }
 
 void example()
 {
     ArrayList<float> samples;
-    samples.add(1.0);
-    samples.add(3.0);
+    samples.append(1.0);
+    samples.append(3.0);
     samples[0] = 2.0;
     let mean = average(samples);        // passes a copy, in constant time
 
     Dictionary<String, int> ages;
     ages["Ada"] = 36;
     ages["Alan"] = 41;
-    ages["Ada"] += 1;
-    if (let age = ages.tryGetValue("Grace"))
+    if (let age = ages["Ada"])          // the subscript returns an `Optional<int>`
+        ages["Ada"] = age + 1;
+    if (let age = ages["Grace"])
     {
-        // not reached: there is no entry for "Grace"
+        // not reached: there is no entry for "Grace", and the subscript returned `none`
     }
-    ages.remove("Alan");
+    ages["Alan"] = none;                // removes the entry
+
+    for (int i = 0; i < ages.count; i++)
+        ages.values[i] += 1;            // visits the entries in the order they were added
 }
 ```
 
@@ -122,12 +136,24 @@ A container is a value:
 
 ```slang
 ArrayList<int> a;
-a.add(1);
-a.add(2);
+a.append(1);
+a.append(2);
 
 ArrayList<int> b = a;   // `b` is a copy of `a`
 b[0] = 5;               // changes `b` only: `a` is still [1, 2]
-a.add(3);               // changes `a` only: `b` is still [5, 2]
+a.append(3);            // changes `a` only: `b` is still [5, 2]
+```
+
+A struct is a key type once it says so:
+
+```slang
+struct Cell : IHashable     // the compiler writes `isIdenticalTo` and `getHashCode`
+{
+    int x;
+    int y;
+}
+
+Dictionary<Cell, ArrayList<int>> itemsOfCell;
 ```
 
 What a programmer needs to know:
@@ -141,15 +167,22 @@ What a programmer needs to know:
 - **A container holds its elements.** An element that is a reference to an object of a class
   keeps the object alive, and the container releases the reference when the element is removed
   or replaced, or when the container itself goes away.
-- **An index has to be valid.** An index of a list has to be in range, and the subscript of a
-  dictionary reads only a key that is present. A program that breaks such a rule is in error,
-  and the language does not say what happens then. An implementation is encouraged to detect
-  the error in a program that is compiled for debugging.
-- **A key type implements `IHashable`.** The builtin integer types and `String` do. A struct of
-  the program becomes a key type by saying when two keys are equal and what the hash code of a
-  key is.
-- **The entries of a dictionary are numbered.** A program visits them with `getKey(i)` and
-  `getValue(i)` for `i` from zero to `getCount() - 1`. The order is unspecified.
+- **An element can be changed where it is.** `points[i].x = 1` and `rows[i].append(7)` change
+  the element inside the list, and an element can be the argument of a `ref` or `inout`
+  parameter.
+- **An index has to be valid.** An index of a list has to be in range, and so does the number
+  of an entry of a dictionary. A program that breaks such a rule is in error, and the language
+  does not say what happens then. An implementation is encouraged to detect the error in a
+  program that is compiled for debugging. Looking up a key has no such rule: `dictionary[key]`
+  is an `Optional`, and it is `none` when the dictionary has no entry for the key.
+- **A key type conforms to `IHashable`.** The builtin scalar types, enum types, `String` and
+  the containers do. So does every class type: a reference is a key by the identity of its
+  object. A struct conforms by declaring it, and the compiler compares and hashes its fields.
+  The relation that decides whether two keys are the same is not `==`: two floating-point keys
+  are the same when their bits are.
+- **The entries of a dictionary keep their order.** They are numbered in the order in which
+  they were added, and a program visits them with `keys[i]` and `values[i]` for `i` from zero
+  to `count - 1`.
 - **Containers exist where classes do**: on host targets, and not in shader code.
 
 Detailed Explanation
@@ -161,14 +194,16 @@ The rules below are numbered so that they can be referred to.
 
 - A **container** is a value of a type `ArrayList<T>` or `Dictionary<K, V>`.
 - The **contents** of a list are its **elements**, in order. The contents of a dictionary are
-  its **entries**. An entry is a **key** together with a **value**.
+  its **entries**, in order. An entry is a **key** together with a **value**.
 - An operation **changes** a container when it is one of the operations that this proposal
-  declares `[mutating]`, or the `set` accessor of a subscript.
+  declares `[mutating]`, or the `set` or `ref` accessor of a subscript.
 - Two containers **share** their contents from the time one is made as a copy of the other
   until one of them is changed. Sharing has no effect on the result of any operation. It only
   decides how long some operations take ([C2]).
 - An operation **requires** a condition when a program that performs the operation without the
   condition being true is in error ([P1]).
+- Two values of a type that conforms to `IHashable` are **identical** when `isIdenticalTo`
+  returns `true` for them ([H1]).
 
 ### The module
 
@@ -183,15 +218,25 @@ affected by it.
 
 **[V1] Copies.** `ArrayList<T>` and `Dictionary<K, V>` are struct types, and a container is
 copied wherever a value of a struct type is: when a variable is initialized or assigned, when an
-argument is passed to a parameter that is not `inout` or `out`, when a result is returned, and
-when a value is stored in a field, in an element of an array, or in another container. Right
-after the copy, the two containers have the same contents. From then on, each of them changes
-only through operations on itself.
+argument is passed to an ordinary (`in`) parameter, when a result is returned, and when a value
+is stored in a field, in an element of an array, or in another container. Right after the copy,
+the two containers have the same contents. From then on, each of them changes only through
+operations on itself. [V2] says what holds for `out` and `inout` parameters.
 
-**[V2] Consequences.** The following all follow from [V1]:
+**[V2] Consequences.** The following all follow from [V1] and from the rules of the language
+for parameters:
 
 - A function that takes a container as an ordinary parameter cannot change a container of its
-  caller. It changes one through an `inout` parameter.
+  caller. A function changes a container of its caller through an `inout` parameter, and gives
+  its caller a new one through an `out` parameter.
+- A container that a callee stores in an `out` parameter is transferred to the argument when
+  the call returns. The compiler guarantees the transfer: the container is not copied, and
+  nothing in the callee shares its contents afterwards.
+- An `inout` parameter has no such guarantee. The argument may be transferred to the parameter
+  and back, or it may be copied to the parameter when the call begins and copied back when the
+  call returns. The program sees the same contents either way. When the argument is copied,
+  the argument and the parameter share during the call, so the first operation that changes
+  the container through the parameter copies the contents ([C2]).
 - When one variable is passed both to an ordinary parameter and to an `inout` parameter of the
   same call, the ordinary parameter keeps the contents that the variable had when the call
   began, whatever the callee does through the `inout` parameter.
@@ -204,21 +249,26 @@ element that is a reference to an object of a class is copied as a reference, so
 containers then refer to the same object, exactly as two copies of a struct with a field of a
 class type do.
 
-**[V4] Reading an element gives a copy.** The value that a subscript, `getValue`, `getKey`,
+**[V4] Reading an element gives a copy.** The value that the `get` accessor of a subscript,
 `removeLast` or `removeAt` returns is a value of its own. Changing it does not change the
 container:
 
 ```slang
 var first = rows[0];    // `rows` is an ArrayList<ArrayList<int>>
-first.add(7);           // `rows[0]` is unchanged
+first.append(7);        // `rows[0]` is unchanged
 rows[0] = first;        // now it is changed
 ```
 
-**[V5] Changing an element in place.** An assignment to a part of an element, such as
-`points[i].x = 1`, and a call of a `[mutating]` method on an element, such as `rows[i].add(7)`
-or `table[key].add(7)`, change that element of the container. The effect is the same as reading
-the element into a variable, changing the variable, and storing it back with the `set` accessor
-of the subscript. The requirements of the `get` and the `set` accessor both apply.
+**[V5] An element has a location.** `list[index]` and `dictionary.values[index]` have a `ref`
+accessor: they denote the element or the value inside the container, and not a copy of it. An
+assignment to a part of an element, such as `points[i].x = 1`, and a call of a `[mutating]`
+method on an element, such as `rows[i].append(7)`, change the element where it is, and an
+element can be the argument of a `ref` or `inout` parameter. Such an operation changes the
+container ([C2]). It does not copy the element.
+
+The location is in use until the assignment, the method or the call that uses it completes.
+For that time the operation requires that the program does not copy the container, does not
+assign to it, and performs no `[mutating]` operation on it.
 
 ### What operations cost
 
@@ -230,23 +280,30 @@ takes additional time proportional to the number of elements or entries, once: a
 container shares with no other. An operation that changes a container that shares with no other
 does not copy the contents.
 
-**[C3]** How long a variable or a temporary that the program no longer uses keeps sharing is
-unspecified: any time between its last use and the end of its lifetime. In the following
-function the `add` may or may not copy the elements, and the result is the same either way:
+**[C3]** A variable or a temporary shares for as long as it holds its container, whether or not
+the program uses it again: a local variable until its scope ends, and a temporary until the
+full expression that contains it has been evaluated ([L1] and [L7] of SP #042). [L12] of
+SP #042 lets an implementation release a variable earlier when a program cannot tell. It does
+not apply to a container, because a program can tell by what an operation on a copy costs. In
+the following function `snapshot` shares the elements of `list` until the function returns, so
+the `append` copies them:
 
 ```slang
-void append(inout ArrayList<int> list)
+void appendOne(inout ArrayList<int> list)
 {
     let snapshot = list;
-    list.add(1);        // `snapshot` is not used after this point
+    list.append(1);     // copies the elements, although `snapshot` is not used afterwards
 }
 ```
 
-**[C4]** `getCount`, reading an element of a list, `removeLast`, `getKey` and `getValue` take
-constant time. `add` takes constant time on average over a sequence of calls. `insert` and
-`removeAt` take time proportional to the number of elements that follow `index`. `containsKey`,
-`tryGetValue`, the subscript of a dictionary and `remove` take constant time on average,
-provided that few keys of the dictionary have the same hash code.
+**[C4]** `count`, reading an element of a list, `removeLast`, `keys[index]` and `values[index]`
+take constant time. `append` takes constant time on average over a sequence of calls. `insert`
+and `removeAt` take time proportional to the number of elements that follow `index`. `indexOf`
+and `lastIndexOf` take time proportional to the number of elements that they examine.
+`containsKey`, `addIfNotExists`, and reading or writing a value with the subscript of a
+dictionary take constant time on average, provided that few keys of the dictionary have the
+same hash code. Removing an entry, with `remove` or by writing `none`, takes in addition time
+proportional to the number of entries that follow it, because they keep their order ([D8]).
 
 ### Elements and their lifetime
 
@@ -273,37 +330,47 @@ public struct ArrayList<T> : IRWArray<T>
 {
     public __init();
 
-    public int getCount();
-    public __subscript(int index) -> T { get; set; }
+    public property int count { get; }
+    public int getCount();      // required by `IRWArray<T>`; returns `count`
+    public __subscript(int index) -> T { get; set; ref; }
 
-    [mutating] public void add(T value);
+    [mutating] public void append(T value);
     [mutating] public void insert(int index, T value);
     [mutating] public T removeLast();
     [mutating] public T removeAt(int index);
     [mutating] public void clear();
 
-    public int getCapacity();
-    [mutating] public void reserve(int capacity);
+    public property int capacity { get; }
+    [mutating] public void reserve(int minimumCapacity);
+}
+
+extension<T : IHashable> ArrayList<T> : IHashable
+{
+    public Optional<int> indexOf(T value);
+    public Optional<int> lastIndexOf(T value);
 }
 ```
 
 **[A1]** `ArrayList<T>()` is an empty list, and so is a variable of the type that is declared
 without an initial value.
 
-**[A2]** A list has `getCount()` elements, numbered from zero in the order of the list. An
-*index* is the number of an element: it is at least zero and less than `getCount()`.
+**[A2]** A list has `count` elements, numbered from zero in the order of the list. An *index* is
+the number of an element: it is at least zero and less than `count`. `count` is a property that
+a program reads and cannot assign.
 
 **[A3]** `ArrayList<T>` conforms to `IRWArray<T>`, so generic code that is written for arrays
-accepts a list.
+accepts a list. The interface requires a method `getCount()`. A list has it for that purpose,
+and it returns `count`.
 
 **[A4] Subscript.** `list[index]` requires `index` to be an index of the list. The `get`
-accessor returns the element. The `set` accessor replaces it and changes nothing else.
+accessor returns the element. The `set` accessor replaces it and changes nothing else. The
+`ref` accessor gives the location of the element ([V5]).
 
-**[A5] `add`.** `list.add(value)` appends `value` as the new last element.
+**[A5] `append`.** `list.append(value)` adds `value` as the new last element.
 
 **[A6] `insert`.** `list.insert(index, value)` requires `index` to be at least zero and at most
-`getCount()`. Afterwards `value` is the element at `index`, and the elements that were at
-`index` and after it follow in their old order. With `index` equal to `getCount()` it appends.
+`count`. Afterwards `value` is the element at `index`, and the elements that were at `index`
+and after it follow in their old order. With `index` equal to `count` it appends.
 
 **[A7] `removeLast`.** `list.removeLast()` requires the list not to be empty. It removes the
 last element and returns it.
@@ -314,53 +381,104 @@ each is one less than before.
 
 **[A9] `clear`.** `list.clear()` removes all elements.
 
-**[A10] Capacity.** A list may have room for more elements than it holds. `getCapacity()`
-returns the number of elements the list can hold before `add` or `insert` has to obtain more
-room; it is at least `getCount()`. `list.reserve(capacity)` asks for room for at least `capacity`
-elements. Neither changes the contents of the list, and a program can observe the capacity only
-through `getCapacity()` and through the time that operations take. After `reserve(n)`, adding
-elements until the list holds `n` does not obtain more room, as long as the list is not copied
-in between. The capacity is otherwise unspecified: in particular, a copy need not have the
-capacity of the original, and an operation that copies the contents ([C2]) may change it.
+**[A10] Capacity.** A list may have room for more elements than it holds. The property
+`capacity` is the number of elements the list can hold before `append` or `insert` has to
+obtain more room; it is at least `count`, and a program reads it and cannot assign it.
+`list.reserve(n)` asks for room for at least `n` elements. Neither changes the contents of the
+list, and a program can observe the capacity only through `capacity` and through the time that
+operations take. After `reserve(n)`, appending elements until the list holds `n` does not obtain
+more room, as long as the list is not copied in between. The capacity is otherwise unspecified:
+in particular, a copy need not have the capacity of the original, and an operation that copies
+the contents ([C2]) may change it.
+
+**[A11] Searching.** A list whose element type conforms to `IHashable` has `indexOf` and
+`lastIndexOf`. `list.indexOf(value)` returns the lowest index of an element that is identical
+to `value` ([H1]), and `list.lastIndexOf(value)` returns the highest. Both return `none` when
+the list has no such element. They examine the elements one after another.
 
 ### `IHashable`
 
 ```slang
 public interface IHashable
 {
-    bool equals(This other);
+    bool isIdenticalTo(This other);
     uint getHashCode();
 }
+
+public uint combineHash(uint first, uint second);
 ```
 
-**[H1]** A type conforms to `IHashable` to let its values be keys. `a.equals(b)` says whether
-`a` and `b` are the same key, and `getHashCode()` returns a number that a dictionary uses to
-find a key quickly.
+**[H1]** A type conforms to `IHashable` to let its values be keys. `a.isIdenticalTo(b)` says
+whether `a` and `b` are the same key, and `getHashCode()` returns a number that a dictionary
+uses to find a key quickly.
+
+Being identical is not the equality of numbers. `==`, `equals` of `IComparable` in the core
+module and `isEqualTo` of `IEquatable` in `slang.numerics` compare two values as numbers, and
+for the floating-point types they follow IEEE 754: `0.0` equals `-0.0`, and a `NaN` equals no
+value, not even itself. A dictionary needs a relation in which every value is identical to
+itself. `isIdenticalTo` is that relation, and it has a name of its own so that neither relation
+is taken for the other. `IHashable` defines no operator: `==` and `!=` mean what they mean
+without this proposal.
 
 **[H2] Requirements on a conformance.** A dictionary requires of its key type that:
 
-- `equals` is an equivalence relation: `a.equals(a)` is true; `a.equals(b)` and `b.equals(a)`
-  are the same; and if `a.equals(b)` and `b.equals(c)` are true, so is `a.equals(c)`;
-- if `a.equals(b)` is true, then `a.getHashCode()` equals `b.getHashCode()`;
-- the results of both do not change for a key while it is a key of a dictionary. A key type that
-  is a class, or that holds a reference to an object, has to take care that the state that
-  `equals` and `getHashCode` read does not change.
+- `isIdenticalTo` is an equivalence relation: `a.isIdenticalTo(a)` is true; `a.isIdenticalTo(b)`
+  and `b.isIdenticalTo(a)` are the same; and if `a.isIdenticalTo(b)` and `b.isIdenticalTo(c)`
+  are true, so is `a.isIdenticalTo(c)`;
+- if `a.isIdenticalTo(b)` is true, then `a.getHashCode()` equals `b.getHashCode()`;
+- the results of both do not change for a key while it is a key of a dictionary. A struct that
+  holds a reference to an object and writes the two methods itself therefore compares and
+  hashes the reference ([H6]). It does not read the state of the object, unless that state
+  never changes.
 
-Two keys that are not equal may have the same hash code. A dictionary still tells them apart,
-but [C4] holds only when that is rare.
+Two keys that are not identical may have the same hash code. A dictionary still tells them
+apart, but [C4] holds only when that is rare. The conformances of [H3], [H5] and [H6] meet
+these requirements.
 
-**[H3] Conformances that the module provides.** Every builtin integer type conforms: two
-integers are the same key when they are equal. `String` conforms: two strings are the same key
-when they consist of the same sequence of bytes.
+**[H3] Conformances that the module provides.**
 
-**[H4]** The hash codes that these conformances return are unspecified. They may differ between
-targets and between versions of the module, and a program must not store them or depend on
-their values.
+- Every builtin integer type and `bool` conform: two values are identical when they are equal.
+- Every builtin floating-point type conforms: two values are identical when they have the same
+  bits. `0.0` and `-0.0` are not identical. A `NaN` is identical to itself, and two `NaN`
+  values with different bits are not identical.
+- Every enum type conforms: two values are identical when their underlying integer values are
+  equal.
+- `String` conforms: two strings are identical when they consist of the same sequence of bytes.
+- Every class type conforms ([H6]).
+- `ArrayList<T>` conforms when `T` does: two lists are identical when they have the same number
+  of elements and the elements at each index are identical.
+- `Dictionary<K, V>` conforms when `V` does: two dictionaries are identical when they have the
+  same number of entries and the entries with each number ([D8]) have identical keys and
+  identical values. Two dictionaries that hold the same entries in different orders are not
+  identical.
 
-**[H5]** The floating-point types do not conform, because `NaN` is not equal to itself and
-[H2] could not hold. `bool` and enum types do not conform either. A program that needs one of
-them as a key declares the conformance in an `extension`, or wraps the value in a struct that
-conforms.
+The capacity of a list and whether two containers share have no part in these relations.
+
+**[H4]** The hash codes that the conformances of this proposal return, and the result of
+`combineHash`, are unspecified. They may differ between targets and between versions of the
+module, and a program must not store them or depend on their values.
+
+**[H5] Structs.** A struct type conforms when its declaration, or an extension of it, lists
+`IHashable`. The compiler provides each of the two methods that the struct does not declare, as
+it provides the requirements of `IDifferentiable`: `isIdenticalTo` returns whether every field
+of `this` is identical to the same field of `other`, and `getHashCode` combines the hash codes
+of the fields in the order of their declarations ([H7]). It is an error when the compiler has
+to provide a method and the type of a field does not conform.
+
+A struct may declare the methods itself, and [H2] then is a requirement on what it writes. A
+struct that declares one method and leaves the other to the compiler has to make sure that the
+two agree.
+
+**[H6] Classes.** Every class type conforms to `IHashable`, and the conformance is built in:
+two references are identical when they refer to the same object, and the hash code of a
+reference does not depend on the state of the object. A program cannot give a class a
+conformance of its own: it is an error when the declaration of a class, or an extension of a
+class type, lists `IHashable`.
+
+**[H7] `combineHash`.** `combineHash(first, second)` returns a hash code that is computed from
+two hash codes and that depends on their order. The `getHashCode` that the compiler provides for
+a struct ([H5]) combines the hash codes of the fields with it, and a struct that writes
+`getHashCode` itself can do the same.
 
 ### `Dictionary<K, V>`
 
@@ -369,59 +487,87 @@ public struct Dictionary<K : IHashable, V>
 {
     public __init();
 
-    public int getCount();
+    public property int count { get; }
     public bool containsKey(K key);
-    public Optional<V> tryGetValue(K key);
-    public __subscript(K key) -> V { get; set; }
+    public __subscript(K key) -> Optional<V> { get; set; }
 
+    [mutating] public bool addIfNotExists(K key, V value);
     [mutating] public bool remove(K key);
     [mutating] public void clear();
 
-    public K getKey(int index);
-    public V getValue(int index);
+    public property Keys keys { get; }
+    public property Values values { get; ref; }
+
+    public struct Keys
+    {
+        public __subscript(int index) -> K { get; }
+    }
+
+    public struct Values
+    {
+        public __subscript(int index) -> V { get; set; ref; }
+    }
 }
+
+extension<K : IHashable, V : IHashable> Dictionary<K, V> : IHashable {}
 ```
 
 **[D1]** `Dictionary<K, V>()` is an empty dictionary, and so is a variable of the type that is
 declared without an initial value.
 
-**[D2]** A dictionary has `getCount()` entries. No two entries have keys that are equal: for
-any key there is at most one entry whose key `equals` it, and that entry is called *the entry
-of* the key.
+**[D2]** A dictionary has `count` entries; `count` is a property that a program reads and cannot
+assign. No two entries have keys that are identical: for any key there is at most one entry
+whose key is identical to it ([H1]), and that entry is called *the entry of* the key.
 
 **[D3] Lookup.** `containsKey(key)` returns whether the dictionary has an entry of `key`.
-`tryGetValue(key)` returns the value of that entry, or `none` when there is no such entry.
 
-**[D4] Reading with the subscript.** The `get` accessor of `dictionary[key]` requires the
-dictionary to have an entry of `key`, and returns its value. A program that does not know
-whether the key is present uses `tryGetValue`.
+**[D4] Reading with the subscript.** The `get` accessor of `dictionary[key]` returns the value
+of the entry of `key`, or `none` when the dictionary has no such entry. It requires nothing of
+the key, so `if (let value = dictionary[key])` looks a key up and handles its absence in one
+step.
 
-**[D5] Writing with the subscript.** The `set` accessor of `dictionary[key]` replaces the value
-of the entry of `key`. When there is no such entry, it adds one with that key and value. When it
-replaces a value, which of the two equal keys the entry holds afterwards is unspecified.
+**[D5] Writing with the subscript.** Writing a value other than `none` to `dictionary[key]`
+replaces the value of the entry of `key`. When there is no such entry, it adds one with that key
+and value, as the last entry ([D8]). When it replaces a value, which of the two identical keys
+the entry holds afterwards is unspecified. Writing `none` removes the entry of `key`, exactly as
+`remove` does ([D6]), and changes nothing when there is no such entry.
 
-A compound assignment such as `dictionary[key] += 1` reads and then writes, so it requires the
-entry to exist.
+The `none` that removes an entry is the `none` of `Optional<V>`. When `V` is itself an optional
+type, a value of `V` that is `none` is a value like any other, and it is stored.
+
+`dictionary[key]` has no `ref` accessor, and a compound assignment such as
+`dictionary[key] += 1` is not available on an `Optional<V>`. A program reads the value, computes
+the new one and writes it. A value is changed where it is through `values` ([D8]).
 
 **[D6] `remove`.** `dictionary.remove(key)` removes the entry of `key` and returns `true`. When
 there is no such entry, it changes nothing and returns `false`.
 
 **[D7] `clear`.** `dictionary.clear()` removes all entries.
 
-**[D8] Enumerating the entries.** The entries of a dictionary are numbered from zero to
-`getCount() - 1`, and every entry has exactly one number. `getKey(index)` and `getValue(index)`
-require `index` to be one of these numbers and return the key and the value of that entry.
+**[D8] The order of the entries.** The entries of a dictionary are in the order in which they
+were added, and they are numbered from zero in that order. An entry that is added is the last
+one. Replacing the value of an entry does not move the entry. When an entry is removed, the
+entries after it keep their order, and the number of each is one less than before. Neither the
+keys nor their hash codes have a part in the order.
 
-The numbers stay the same as long as no entry is added or removed; replacing a value does not
-change them. Which entry has which number is otherwise unspecified, and it does not follow the
-order in which the entries were added. Adding or removing an entry may change the numbers of
-other entries, so a loop that adds or removes entries while it enumerates them cannot rely on
-visiting each entry once.
+`dictionary.keys[index]` and `dictionary.values[index]` require `index` to be the number of an
+entry: at least zero and less than `count`. `keys[index]` returns the key of that entry; it has
+a `get` accessor only, because the key of an entry does not change. `values[index]` is the
+value of that entry: it has `get`, `set` and `ref` accessors, so the value can be read,
+replaced, and changed where it is ([V5]). Replacing or changing a value changes the dictionary.
+
+This proposal defines `keys` and `values` as the operands of these subscripts only. What a
+program gets when it stores one of them in a variable, passes it to a function or assigns to it
+is unspecified.
+
+**[D9] `addIfNotExists`.** `dictionary.addIfNotExists(key, value)` adds an entry with that key
+and value as the last entry and returns `true`, when the dictionary has no entry of `key`. When
+it has one, the operation changes nothing and returns `false`.
 
 ### Errors in the program
 
-**[P1]** Where a rule says that an operation *requires* a condition ([A4], [A6], [A7], [A8],
-[D4], [D8]), and where [H2] states requirements on a key type, the condition is a requirement on
+**[P1]** Where a rule says that an operation *requires* a condition ([V5], [A4], [A6], [A7],
+[A8], [D8]), and where [H2] states requirements on a key type, the condition is a requirement on
 the program. This proposal does not guarantee what happens when a program violates one.
 
 **[P2]** An implementation is encouraged to detect a violated requirement of an operation in a
@@ -436,8 +582,10 @@ program can rely on.
 types are available on the targets on which classes are, which are the CPU host targets. It is
 an error to use a container type in code that is compiled for another target.
 
-**[T2]** `IHashable` and the conformances of the integer types are available on every target.
-The conformance of `String` is available where the containers are.
+**[T2]** `IHashable`, `combineHash`, the conformances of the builtin scalar types and of enum
+types, and the conformances that the compiler provides for structs are available on every
+target. The conformances of `String`, of class types and of the containers are available where
+the containers are.
 
 **[T3]** A container type is not among the types that can cross the boundary to native code: it
 cannot be the type of a parameter or of the result of a method of a COM interface, or of a
@@ -445,18 +593,28 @@ function that is imported from or exported to native code.
 
 ### What this proposal leaves out
 
-- A `for` loop over the elements of a container. A program counts from zero to `getCount()`.
-- Access to an element in place. A subscript reads and writes whole elements ([V5]).
-- Further containers, such as a set or a queue, and further operations, such as sorting and
-  searching a list.
-- Comparing two containers with `==`, and containers as keys.
+- A `for` loop over the elements of a container. A program counts from zero to `count`.
+- Further containers, such as a set, a queue or a dictionary without an order, and further
+  operations, such as sorting a list or appending all the elements of another list.
+- The number of the entry of a key. A program changes the value of a key by writing a new value
+  to `dictionary[key]`, and reaches a value where it is only by its number ([D8]).
+- An entry as one value, such as a tuple of a key and a value. A program reads the key and the
+  value of an entry separately.
+- `keys` and `values` as values of their own ([D8]).
+- Operators. `==` and `!=` are not defined for containers, and `IHashable` defines no operator
+  ([H1]).
+- Conformances to `IHashable` of vector, matrix, array, tuple, `Optional` and pointer types. A
+  struct with a field of such a type declares the two methods itself ([H5]).
 - A way to lend the elements of a list to native code. A later proposal can add an explicit
   operation for it; this one only excludes containers from native signatures ([T3]).
 - A choice of allocator. The containers take their memory from where objects of classes do.
   SP #037 proposes an allocator interface; a container that uses one would be a different type.
 - Containers in shader code. A container whose capacity is fixed at compile time could exist
   there, and would be a different type as well.
-- Slang code cannot start threads, and this proposal makes no rule about them.
+- Access from more than one thread. No container supports it, and no container type is
+  `Sendable`, to use the term of Swift: a program must not hand a container, a copy of one, or
+  a value that contains one to another thread. Two copies are not safe to use from two threads
+  either, because they may share their contents.
 
 Alternatives Considered
 -----------------------
@@ -467,9 +625,9 @@ function that receives a list could not be trusted to leave it alone. Code that 
 with several owners can put a container in a field of a class.
 
 **Copying the elements with every copy of the container.** This is the simplest rule that gives
-value semantics, and what C++ does. Without references and moves, which Slang does not have,
-every call that takes a list would copy it. Deferring the copy keeps the meaning and removes the
-cost where no one changes the copy.
+value semantics, and what C++ does. A Slang program cannot pass a reference to a value or move
+it, so every call that takes a list would copy it. Deferring the copy keeps the meaning and
+removes the cost where no one changes the copy.
 
 **Containers that are moved and not copied.** Rust makes the cost of a copy visible by requiring
 `clone()`. That needs rules for values that cannot be copied and for lending a value to a
@@ -482,7 +640,10 @@ of programs that cannot use them.
 **The names.** `collections` is the name that Rust and Python use for the module, and C# and
 Java for the namespace or framework, that holds these types. `Array` is already the name of the
 fixed-size array type of the language, so the list is called `ArrayList`: a list that is stored
-as an array, with constant-time access by index. `Dictionary` follows Swift and C#.
+as an array, with constant-time access by index. `Dictionary` follows Swift and C#. `count` is
+the word of the core module, whose arrays have `getCount()`. Many languages say `length`, which
+would differ from the core module, or `size`, which could be taken for a number of bytes. A
+list has `append` and not `add`, because `add` suggests arithmetic.
 
 **Guaranteeing that a violated requirement ends the program.** Swift checks every index. A
 guarantee would put a comparison into every access, also in the inner loops of programs that
@@ -490,29 +651,46 @@ have been tested, and would oblige every implementation to end the program in a 
 The proposal states the requirement on the program and recommends the check for programs that
 are compiled for debugging, where the cost is welcome.
 
-**A subscript that returns `Optional<V>`.** Swift's dictionary subscript returns an optional, so
-every read handles the missing key. `tryGetValue` does that here. The subscript returns `V`, so
-that `counts[key] += 1` and `table[key].add(x)` can be written, and so that reading a key that
-is known to be present needs no unwrapping.
+**A subscript of a dictionary that returns `V`.** C# and C++ do this. Reading a key that is
+absent then has to be an error in the program, or has to add an entry (see below), and a program
+that is not sure of the key calls a second operation first. In return, `counts[key] += 1` and
+`table[key].append(x)` could be written. The proposal follows Swift: a dictionary has an
+optional value for every key, `if (let value = dictionary[key])` reads and tests in one step,
+and writing `none` removes the entry.
 
 **A subscript that adds a missing key with a default value.** C++ does this for `operator[]`.
 A read would then change the dictionary, and `V` would need a default value, which a class
 reference does not have.
 
-**Entries in the order of their insertion.** Python guarantees it. Keeping the order across
-removals needs either time proportional to the size of the dictionary for each removal or
-entries that stay behind as removed. The proposal promises only that the numbers do not move
-while the dictionary is not changed in size, which is what a loop over the entries needs.
+**A dictionary without an order.** A hash table that promises no order can remove an entry in
+constant time, by moving the last entry into its place. The order of its entries then depends on
+the hash codes and on what was added and removed before, and a program easily comes to depend on
+an order that holds only on one machine or with one version of the module. The proposal makes
+the order of insertion the default and pays for it with a removal that moves the entries after
+the removed one ([C4]). A program that needs the faster removal should choose it knowingly: a
+later proposal can add an `UnorderedDictionary` for it.
 
-**Specified hash codes.** A program could then store hash codes or depend on the order that
-they produce. Leaving them unspecified lets an implementation improve the hash functions, and
-vary them between runs if collisions ever need to be made hard to provoke.
+**Specified hash codes.** A program could then store hash codes. Leaving them unspecified lets
+an implementation improve the hash functions, and vary them between runs if collisions ever need
+to be made hard to provoke.
 
-**Floating-point keys.** With the equality of the language, a `NaN` key could be added and
-never found. An equality that treats all `NaN` values as one key and `0.0` and `-0.0` as equal
-or not is a choice that the program should make, by writing the conformance.
+**Floating-point keys by the equality of numbers.** With the equality of IEEE 754, a `NaN` key
+could be added and never found, and [H2] could not hold; Rust leaves the floating-point types
+without the conformance for this reason. Comparing the bits makes every value a key. The price
+is that `0.0` and `-0.0` are two keys, and that `isIdenticalTo` differs from `==` for these
+types, which is why the two have different names ([H1]).
 
-**One interface for equality and another for hashing.** `IHashable` could extend an interface
-that has only `equals`. The core module has `IComparable`, which has `equals` together with an
-order, and a key does not need an order. Splitting equality out of `IComparable` is a change to
-the core module that this proposal does not need.
+**`IHashable` as a refinement of an equality interface.** `IHashable` could extend an interface
+that has only the equality, such as `IEquatable` of `slang.numerics`, or `IComparable` of the
+core module, which has `equals` together with an order. Those interfaces describe the equality
+of numbers, which is not the relation that a dictionary needs ([H1]): a floating-point type
+would have to conform to one interface with two different relations. `IHashable` therefore has
+a method of its own for it. An interface for equality that the core module and `slang.numerics`
+share is a change that can be proposed on its own.
+
+**Conformances that a class writes itself.** A class could say when two of its objects are the
+same key, as classes do in C#, Java and Python. Such a conformance usually reads the fields of
+the object, and they can change while a reference to the object is a key of a dictionary; the
+entry can then no longer be found. A reference has one identity that never changes, and the
+proposal makes it the only way in which a class is a key ([H6]). A program that looks objects up
+by their state uses a struct with that state as the key.

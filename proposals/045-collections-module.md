@@ -514,7 +514,7 @@ that the two agree.
 two references are identical when they refer to the same object, and the hash code of a
 reference does not depend on the state of the object. A program cannot give a class a
 conformance of its own: it is an error when the declaration of a class, or an extension of a
-class type, lists `IHashable`.
+class type, lists `IHashable` or an interface that inherits from `IHashable`.
 
 **[H7] `combineHash`.** `combineHash(first, second)` returns a hash code that is computed from
 two hash codes and that depends on their order. The `getHashCode` that the compiler provides for

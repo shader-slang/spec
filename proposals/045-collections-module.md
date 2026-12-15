@@ -5,13 +5,14 @@ This proposal adds a standard module, `collections`, with two containers for cod
 the host: `ArrayList<T>`, a list that grows as elements are appended, and `Dictionary<K, V>`, a
 table that finds a value by its key and keeps its entries in the order in which they were
 added. A container is a *value*, like a struct or an array: a copy of a container has its own
-elements, and a function cannot change a container of its caller unless the caller passes it as
+elements, and a function cannot modify a container of its caller unless the caller passes it as
 `inout` or `out`. Copying a container takes constant time, because the elements are copied only
-when one of the copies is changed afterwards.
+when one of the copies is modified afterwards.
 
 The proposal also adds the interface `IHashable`, to which a type conforms so that its values
-can be the keys of a dictionary. The builtin scalar types, enum types, `String`, class types and
-the containers conform, and the compiler writes the conformance of a struct from its fields.
+can be the keys of a dictionary. The builtin scalar types, enum types, vector, matrix, array,
+tuple, `Optional` and pointer types, `String`, class types and the containers conform, and the
+compiler writes the conformance of a struct from its fields.
 
 Status
 ------
@@ -40,9 +41,9 @@ native code.
 Two properties of the language shape what a container should be.
 
 **The types of Slang are values.** A struct, an array, a vector, a tuple and an `Optional` are
-all copied by an assignment, and a function changes a variable of its caller only through an
+all copied by an assignment, and a function modifies a variable of its caller only through an
 `inout` or `out` parameter. Classes are the one exception, and they say so in their declaration.
-A list that behaved like a reference would be the only aggregate for which this code changes
+A list that behaved like a reference would be the only aggregate for which this code modifies
 `a`:
 
 ```slang
@@ -140,8 +141,8 @@ a.append(1);
 a.append(2);
 
 ArrayList<int> b = a;   // `b` is a copy of `a`
-b[0] = 5;               // changes `b` only: `a` is still [1, 2]
-a.append(3);            // changes `a` only: `b` is still [5, 2]
+b[0] = 5;               // modifies `b` only: `a` is still [1, 2]
+a.append(3);            // modifies `a` only: `b` is still [5, 2]
 ```
 
 A struct is a key type once it says so:
@@ -159,27 +160,30 @@ Dictionary<Cell, ArrayList<int>> itemsOfCell;
 What a programmer needs to know:
 
 - **A copy has its own contents.** Assigning a container, passing it to a function, returning it
-  and storing it in a field all copy it. A change to a container is never visible through
+  and storing it in a field all copy it. A modification of a container is never visible through
   another variable.
 - **A copy is cheap.** It takes constant time. The elements are copied when a container is
-  changed while a copy of it still exists, once, and a container that has no copies is changed
-  in place.
+  modified while a copy of it still exists, once, and a container that has no copies is
+  modified in place.
 - **A container holds its elements.** An element that is a reference to an object of a class
   keeps the object alive, and the container releases the reference when the element is removed
   or replaced, or when the container itself goes away.
-- **An element can be changed where it is.** `points[i].x = 1` and `rows[i].append(7)` change
+- **An element can be modified in place.** `points[i].x = 1` and `rows[i].append(7)` modify
   the element inside the list, and an element can be the argument of a `ref` or `inout`
   parameter.
 - **An index has to be valid.** An index of a list has to be in range, and so does the number
-  of an entry of a dictionary. A program that breaks such a rule is in error, and the language
-  does not say what happens then. An implementation is encouraged to detect the error in a
-  program that is compiled for debugging. Looking up a key has no such rule: `dictionary[key]`
-  is an `Optional`, and it is `none` when the dictionary has no entry for the key.
-- **A key type conforms to `IHashable`.** The builtin scalar types, enum types, `String` and
-  the containers do. So does every class type: a reference is a key by the identity of its
-  object. A struct conforms by declaring it, and the compiler compares and hashes its fields.
-  The relation that decides whether two keys are the same is not `==`: two floating-point keys
-  are the same when their bits are.
+  of an entry of a dictionary. These are preconditions of the operations that take an index: a
+  program that performs one of them with an index that is out of range is in error, and the
+  language does not say what happens then. An implementation is encouraged to detect the error
+  in a program that is compiled for debugging. Looking up a key has no precondition:
+  `dictionary[key]` is an `Optional`, and it is `none` when the dictionary has no entry for the
+  key.
+- **A key type conforms to `IHashable`.** The builtin scalar types, enum types, pointer types,
+  `String` and the containers do, and so do vectors, matrices, arrays, tuples and `Optional`
+  values whose element types do. So does every class type: a reference is a key by the
+  identity of its object. A struct conforms by declaring it, and the compiler compares and
+  hashes its fields. The relation that decides whether two keys are the same is not `==`: two
+  floating-point keys are the same when their bits are.
 - **The entries of a dictionary keep their order.** They are numbered in the order in which
   they were added, and a program visits them with `keys[i]` and `values[i]` for `i` from zero
   to `count - 1`.
@@ -195,13 +199,28 @@ The rules below are numbered so that they can be referred to.
 - A **container** is a value of a type `ArrayList<T>` or `Dictionary<K, V>`.
 - The **contents** of a list are its **elements**, in order. The contents of a dictionary are
   its **entries**, in order. An entry is a **key** together with a **value**.
-- An operation **changes** a container when it is one of the operations that this proposal
-  declares `[mutating]`, or the `set` or `ref` accessor of a subscript.
+- A program **writes** a variable, an element or the value of an entry when it stores a value
+  there without reading the one that was there, as an assignment does. It **modifies** one
+  when it reads the value and writes a part of it, or a value that is computed from it.
+  `list[i] = x` writes an element. `list[i].x = 1`, `list[i] += 1` and `rows[i].append(7)`
+  modify one.
+- An operation **modifies a container** when it writes or modifies a part of the contents and
+  keeps the rest. These are the operations that this proposal declares `[mutating]`, the `set`
+  accessor of the subscript of a dictionary, and every write or modification through the `ref`
+  accessor of a subscript. An assignment to a variable of a container type writes the variable
+  and modifies no container.
 - Two containers **share** their contents from the time one is made as a copy of the other
-  until one of them is changed. Sharing has no effect on the result of any operation. It only
-  decides how long some operations take ([C2]).
-- An operation **requires** a condition when a program that performs the operation without the
-  condition being true is in error ([P1]).
+  until one of them is modified, written or released. Sharing has no effect on the result of
+  any operation. It only decides how long some operations take ([C2]).
+- A **precondition** of an operation is a condition that has to be true when the operation
+  begins. A program that performs an operation whose precondition is false is in error ([P1]).
+  An operation for which this proposal states no precondition has none.
+- A **postcondition** of an operation is a condition that is true when the operation
+  completes, provided that its preconditions were true when it began. What a rule of this
+  proposal says an operation does, returns or leaves as it is, is a postcondition of the
+  operation.
+- An **invariant** of a container is a condition that is true whenever no operation on the
+  container is in progress.
 - Two values of a type that conforms to `IHashable` are **identical** when `isIdenticalTo`
   returns `true` for them ([H1]).
 
@@ -220,14 +239,14 @@ affected by it.
 copied wherever a value of a struct type is: when a variable is initialized or assigned, when an
 argument is passed to an ordinary (`in`) parameter, when a result is returned, and when a value
 is stored in a field, in an element of an array, or in another container. Right after the copy,
-the two containers have the same contents. From then on, each of them changes only through
-operations on itself. [V2] says what holds for `out` and `inout` parameters.
+the two containers have the same contents. From then on, an operation on one of them has no
+effect on the contents of the other. [V2] says what holds for `out` and `inout` parameters.
 
 **[V2] Consequences.** The following all follow from [V1] and from the rules of the language
 for parameters:
 
-- A function that takes a container as an ordinary parameter cannot change a container of its
-  caller. A function changes a container of its caller through an `inout` parameter, and gives
+- A function that takes a container as an ordinary parameter cannot modify a container of its
+  caller. A function modifies a container of its caller through an `inout` parameter, and gives
   its caller a new one through an `out` parameter.
 - A container that a callee stores in an `out` parameter is transferred to the argument when
   the call returns. The compiler guarantees the transfer: no copy of the container is made for
@@ -235,7 +254,7 @@ for parameters:
 - An `inout` parameter has no such guarantee. The argument may be transferred to the parameter
   and back, or it may be copied to the parameter when the call begins and copied back when the
   call returns. The program sees the same contents either way. When the argument is copied,
-  the argument and the parameter share during the call, so the first operation that changes
+  the argument and the parameter share during the call, so the first operation that modifies
   the container through the parameter copies the contents ([C2]).
 - When one variable is passed both to an ordinary parameter and to an `inout` parameter of the
   same call, the ordinary parameter keeps the contents that the variable had when the call
@@ -250,35 +269,36 @@ containers then refer to the same object, exactly as two copies of a struct with
 class type do.
 
 **[V4] Reading an element gives a copy.** The value that the `get` accessor of a subscript,
-`removeLast` or `removeAt` returns is a value of its own. Changing it does not change the
+`removeLast` or `removeAt` returns is a value of its own. Modifying it does not modify the
 container:
 
 ```slang
 var first = rows[0];    // `rows` is an ArrayList<ArrayList<int>>
-first.append(7);        // `rows[0]` is unchanged
-rows[0] = first;        // now it is changed
+first.append(7);        // `rows[0]` is as it was
+rows[0] = first;        // writes the element
 ```
 
 **[V5] An element has a location.** `list[index]` and `dictionary.values[index]` have a `ref`
 accessor: they denote the element or the value inside the container, and not a copy of it. An
-assignment to a part of an element, such as `points[i].x = 1`, and a call of a `[mutating]`
-method on an element, such as `rows[i].append(7)`, change the element where it is, and an
-element can be the argument of a `ref` or `inout` parameter. Such an operation changes the
-container ([C2]). It does not copy the element.
+assignment to it writes the element. An assignment to a part of an element, such as
+`points[i].x = 1`, and a call of a `[mutating]` method on an element, such as
+`rows[i].append(7)`, modify the element in place, and an element can be the argument of a `ref`
+or `inout` parameter. Each of these modifies the container ([C2]), and none of them copies the
+element.
 
 The location is in use until the assignment, the method or the call that uses it completes.
-For that time the operation requires that the program does not copy the container, does not
-assign to it, and performs no `[mutating]` operation on it.
+For that time the program must not copy the container, assign to it, or perform a `[mutating]`
+operation on it.
 
 ### What operations cost
 
 **[C1]** Copying a container takes constant time, whatever the number of its elements or
 entries.
 
-**[C2]** An operation that changes a container that shares its contents with another container
-takes additional time proportional to the number of elements or entries, once: afterwards the
-container shares with no other. An operation that changes a container that shares with no other
-does not copy the contents.
+**[C2]** An operation that modifies a container that shares its contents with another
+container takes additional time proportional to the number of elements or entries, once:
+afterwards the container shares with no other. An operation that modifies a container that
+shares with no other does not copy the contents.
 
 **[C3]** A variable or a temporary shares for as long as it holds its container, whether or not
 the program uses it again: a local variable until its scope ends, and a temporary until the
@@ -313,11 +333,11 @@ These rules use the terms of SP #042.
 of the references in its elements. Containers that share their contents each hold the
 references.
 
-**[E2]** An operation that removes an element or an entry from a container, or replaces a value,
-ends the hold of that container on the old value as part of the operation. `removeLast` and
-`removeAt` return the removed element, and the caller holds it from then on. When this releases
-the last reference to an object, the object is destroyed before the operation completes ([X1]
-of SP #042).
+**[E2]** An operation that removes an element or an entry from a container, or writes an element
+or a value, ends the hold of that container on the old value as part of the operation.
+`removeLast` and `removeAt` return the removed element, and the caller holds it from then on.
+When this releases the last reference to an object, the object is destroyed before the
+operation completes ([X1] of SP #042).
 
 **[E3]** A container that is released, for example because the variable that holds it goes out
 of scope, releases its elements or entries. The order among them is unspecified ([L11] of
@@ -332,7 +352,7 @@ public struct ArrayList<T> : IRWArray<T>
 
     public property int count { get; }
     public int getCount();      // required by `IRWArray<T>`; returns `count`
-    public __subscript(int index) -> T { get; set; ref; }
+    public __subscript(int index) -> T { get; ref; }
 
     [mutating] public void append(T value);
     [mutating] public void insert(int index, T value);
@@ -362,34 +382,37 @@ a program reads and cannot assign.
 accepts a list. The interface requires a method `getCount()`. A list has it for that purpose,
 and it returns `count`.
 
-**[A4] Subscript.** `list[index]` requires `index` to be an index of the list. The `get`
-accessor returns the element. The `set` accessor replaces it and changes nothing else. The
-`ref` accessor gives the location of the element ([V5]).
+**[A4] Subscript.** `list[index]` has the precondition that `index` is an index of the list.
+The `get` accessor returns the element. The `ref` accessor gives the location of the element
+([V5]). An assignment `list[index] = value` writes the element through that location and
+leaves the other elements and `count` as they are.
 
 **[A5] `append`.** `list.append(value)` adds `value` as the new last element.
 
-**[A6] `insert`.** `list.insert(index, value)` requires `index` to be at least zero and at most
-`count`. Afterwards `value` is the element at `index`, and the elements that were at `index`
-and after it follow in their old order. With `index` equal to `count` it appends.
+**[A6] `insert`.** `list.insert(index, value)` has the precondition that `index` is at least
+zero and at most `count`. Afterwards `value` is the element at `index`, and the elements that
+were at `index` and after it follow in their old order. With `index` equal to `count` it
+appends.
 
-**[A7] `removeLast`.** `list.removeLast()` requires the list not to be empty. It removes the
-last element and returns it.
+**[A7] `removeLast`.** `list.removeLast()` has the precondition that the list is not empty. It
+removes the last element and returns it.
 
-**[A8] `removeAt`.** `list.removeAt(index)` requires `index` to be an index of the list. It
-removes that element and returns it. The elements after it keep their order, and the index of
-each is one less than before.
+**[A8] `removeAt`.** `list.removeAt(index)` has the precondition that `index` is an index of
+the list. It removes that element and returns it. The elements after it keep their order, and
+the index of each is one less than before.
 
 **[A9] `clear`.** `list.clear()` removes all elements.
 
 **[A10] Capacity.** A list may have room for more elements than it holds. The property
 `capacity` is the number of elements the list can hold before `append` or `insert` has to
-obtain more room; it is at least `count`, and a program reads it and cannot assign it.
-`list.reserve(n)` asks for room for at least `n` elements. Neither changes the contents of the
-list, and a program can observe the capacity only through `capacity` and through the time that
-operations take. After `reserve(n)`, appending elements until the list holds `n` does not obtain
-more room, as long as the list is not copied in between. The capacity is otherwise unspecified:
-in particular, a copy need not have the capacity of the original, and an operation that copies
-the contents ([C2]) may change it.
+obtain more room. A program reads it and cannot assign it, and it is an invariant of a list
+that `capacity` is at least `count`. `list.reserve(n)` asks for room for at least `n` elements
+and leaves the elements as they are. A program can observe the capacity only through
+`capacity` and through the time that operations take. After `reserve(n)`, appending elements
+until the list holds `n` does not obtain more room, as long as the list is not copied in
+between. The capacity is otherwise unspecified: in particular, a copy need not have the
+capacity of the original, and an operation that copies the contents ([C2]) may leave the list
+with another capacity.
 
 **[A11] Searching.** A list whose element type conforms to `IHashable` has `indexOf` and
 `lastIndexOf`. `list.indexOf(value)` returns the lowest index of an element that is identical
@@ -420,20 +443,22 @@ itself. `isIdenticalTo` is that relation, and it has a name of its own so that n
 is taken for the other. `IHashable` defines no operator: `==` and `!=` mean what they mean
 without this proposal.
 
-**[H2] Requirements on a conformance.** A dictionary requires of its key type that:
+**[H2] Conditions on a conformance.** Every operation of a dictionary has the precondition
+that the conformance of its key type meets the conditions below. `indexOf` and `lastIndexOf`
+have the same precondition for the element type of their list.
 
 - `isIdenticalTo` is an equivalence relation: `a.isIdenticalTo(a)` is true; `a.isIdenticalTo(b)`
   and `b.isIdenticalTo(a)` are the same; and if `a.isIdenticalTo(b)` and `b.isIdenticalTo(c)`
   are true, so is `a.isIdenticalTo(c)`;
 - if `a.isIdenticalTo(b)` is true, then `a.getHashCode()` equals `b.getHashCode()`;
-- the results of both do not change for a key while it is a key of a dictionary. A struct that
+- the results of both stay the same for a key while it is a key of a dictionary. A struct that
   holds a reference to an object and writes the two methods itself therefore compares and
-  hashes the reference ([H6]). It does not read the state of the object, unless that state
-  never changes.
+  hashes the reference ([H6]). It does not read the state of the object, unless that state is
+  never modified.
 
 Two keys that are not identical may have the same hash code. A dictionary still tells them
 apart, but [C4] holds only when that is rare. The conformances of [H3] and [H6] meet these
-requirements, and so do the methods that the compiler provides for a struct ([H5]) when the
+conditions, and so do the methods that the compiler provides for a struct ([H5]) when the
 conformances of the types of its fields do.
 
 **[H3] Conformances that the module provides.**
@@ -444,6 +469,14 @@ conformances of the types of its fields do.
   values with different bits are not identical.
 - Every enum type conforms: two values are identical when their underlying integer values are
   equal.
+- Every vector type and every matrix type conforms when its element type does, and so does an
+  array type `T[N]`: two values are identical when their elements at each index are identical.
+- A tuple type conforms when the types of all its elements do: two tuples are identical when
+  their elements at each position are identical.
+- `Optional<T>` conforms when `T` does: two values are identical when both are `none`, or when
+  both hold a value and the two values are identical.
+- Every pointer type conforms: two pointers are identical when they are equal. The values that
+  they point to have no part in the relation.
 - `String` conforms: two strings are identical when they consist of the same sequence of bytes.
 - Every class type conforms ([H6]).
 - `ArrayList<T>` conforms when `T` does: two lists are identical when they have the same number
@@ -464,11 +497,15 @@ module, and a program must not store them or depend on their values.
 it provides the requirements of `IDifferentiable`: `isIdenticalTo` returns whether every field
 of `this` is identical to the same field of `other`, and `getHashCode` combines the hash codes
 of the fields in the order of their declarations ([H7]). It is an error when the compiler has
-to provide a method and the type of a field does not conform.
+to provide a method and the type of a field does not conform. It is also an error when the
+compiler has to provide a method for a struct that inherits from another struct, because the
+fields of the base are not among the fields of the struct: such a struct declares the two
+methods itself. The compiler provides no method for a builtin type whose value is not made of
+fields, such as a texture type.
 
-A struct may declare the methods itself, and [H2] then is a requirement on what it writes. A
-struct that declares one method and leaves the other to the compiler has to make sure that the
-two agree.
+A struct may declare the methods itself, and what it writes then has to meet the conditions of
+[H2]. A struct that declares one method and leaves the other to the compiler has to make sure
+that the two agree.
 
 **[H6] Classes.** Every class type conforms to `IHashable`, and the conformance is built in:
 two references are identical when they refer to the same object, and the hash code of a
@@ -506,7 +543,7 @@ public struct Dictionary<K : IHashable, V>
 
     public struct Values
     {
-        public __subscript(int index) -> V { get; set; ref; }
+        public __subscript(int index) -> V { get; ref; }
     }
 }
 
@@ -517,45 +554,48 @@ extension<K : IHashable, V : IHashable> Dictionary<K, V> : IHashable {}
 declared without an initial value.
 
 **[D2]** A dictionary has `count` entries; `count` is a property that a program reads and cannot
-assign. No two entries have keys that are identical: for any key there is at most one entry
-whose key is identical to it ([H1]), and that entry is called *the entry of* the key.
+assign. It is an invariant of a dictionary that no two entries have keys that are identical:
+for any key there is at most one entry whose key is identical to it ([H1]), and that entry is
+called *the entry of* the key.
 
 **[D3] Lookup.** `containsKey(key)` returns whether the dictionary has an entry of `key`.
 
 **[D4] Reading with the subscript.** The `get` accessor of `dictionary[key]` returns the value
-of the entry of `key`, or `none` when the dictionary has no such entry. It requires nothing of
-the key, so `if (let value = dictionary[key])` looks a key up and handles its absence in one
+of the entry of `key`, or `none` when the dictionary has no such entry. It has no precondition
+on the key, so `if (let value = dictionary[key])` looks a key up and handles its absence in one
 step.
 
-**[D5] Writing with the subscript.** Writing a value other than `none` to `dictionary[key]`
-replaces the value of the entry of `key`. When there is no such entry, it adds one with that key
-and value, as the last entry ([D8]). When it replaces a value, which of the two identical keys
-the entry holds afterwards is unspecified. Writing `none` removes the entry of `key`, exactly as
-`remove` does ([D6]), and changes nothing when there is no such entry.
+**[D5] Writing with the subscript.** Assigning a value other than `none` to `dictionary[key]`
+writes the value of the entry of `key`. When there is no such entry, it adds one with that key
+and value, as the last entry ([D8]). When it writes the value of an entry, which of the two
+identical keys the entry holds afterwards is unspecified. Assigning `none` removes the entry of
+`key`, exactly as `remove` does ([D6]), and leaves the dictionary as it is when there is no
+such entry.
 
 The `none` that removes an entry is the `none` of `Optional<V>`. When `V` is itself an optional
 type, a value of `V` that is `none` is a value like any other, and it is stored.
 
 `dictionary[key]` has no `ref` accessor, and a compound assignment such as
 `dictionary[key] += 1` is not available on an `Optional<V>`. A program reads the value, computes
-the new one and writes it. A value is changed where it is through `values` ([D8]).
+the new one and writes it. A value is modified in place through `values` ([D8]).
 
 **[D6] `remove`.** `dictionary.remove(key)` removes the entry of `key` and returns `true`. When
-there is no such entry, it changes nothing and returns `false`.
+there is no such entry, it leaves the dictionary as it is and returns `false`.
 
 **[D7] `clear`.** `dictionary.clear()` removes all entries.
 
 **[D8] The order of the entries.** The entries of a dictionary are in the order in which they
 were added, and they are numbered from zero in that order. An entry that is added is the last
-one. Replacing the value of an entry does not move the entry. When an entry is removed, the
+one. Writing the value of an entry does not move the entry. When an entry is removed, the
 entries after it keep their order, and the number of each is one less than before. Neither the
 keys nor their hash codes have a part in the order.
 
-`dictionary.keys[index]` and `dictionary.values[index]` require `index` to be the number of an
-entry: at least zero and less than `count`. `keys[index]` returns the key of that entry; it has
-a `get` accessor only, because the key of an entry does not change. `values[index]` is the
-value of that entry: it has `get`, `set` and `ref` accessors, so the value can be read,
-replaced, and changed where it is ([V5]). Replacing or changing a value changes the dictionary.
+`dictionary.keys[index]` and `dictionary.values[index]` have the precondition that `index` is
+the number of an entry: at least zero and less than `count`. `keys[index]` returns the key of
+that entry; it has a `get` accessor only, because the key of an entry is never written.
+`values[index]` is the value of that entry: it has `get` and `ref` accessors, so the value can
+be read, written, and modified in place ([V5]). Writing or modifying a value modifies the
+dictionary.
 
 This proposal defines `keys` and `values` as the operands of these subscripts only. What a
 program gets when it stores one of them in a variable, passes it to a function or assigns to it
@@ -563,19 +603,19 @@ is unspecified.
 
 **[D9] `addIfNotExists`.** `dictionary.addIfNotExists(key, value)` adds an entry with that key
 and value as the last entry and returns `true`, when the dictionary has no entry of `key`. When
-it has one, the operation changes nothing and returns `false`.
+it has one, the operation leaves the dictionary as it is and returns `false`.
 
 ### Errors in the program
 
-**[P1]** Where a rule says that an operation *requires* a condition ([V5], [A4], [A6], [A7],
-[A8], [D8]), and where [H2] states requirements on a key type, the condition is a requirement on
-the program. This proposal does not guarantee what happens when a program violates one.
+**[P1]** A program is in error when it performs an operation whose precondition is false
+([A4], [A6], [A7], [A8], [D8], [H2]), and when it does what [V5] rules out while a location is
+in use. This proposal does not guarantee what happens then.
 
-**[P2]** An implementation is encouraged to detect a violated requirement of an operation in a
-program that is compiled for debugging, and then to end the program with a message that names
-the operation, rather than to go on. It is encouraged not to spend time on the checks in a
-program that is not compiled for debugging. Both are recommendations, not guarantees that a
-program can rely on.
+**[P2]** An implementation is encouraged to detect a false precondition of [A4], [A6], [A7],
+[A8] or [D8] in a program that is compiled for debugging, and then to end the program with a
+message that names the operation, rather than to go on. It is encouraged not to spend time on
+the checks in a program that is not compiled for debugging. Both are recommendations, not
+guarantees that a program can rely on.
 
 ### Targets
 
@@ -583,10 +623,11 @@ program can rely on.
 types are available on the targets on which classes are, which are the CPU host targets. It is
 an error to use a container type in code that is compiled for another target.
 
-**[T2]** `IHashable`, `combineHash`, the conformances of the builtin scalar types and of enum
-types, and the conformances that the compiler provides for structs are available on every
-target. The conformances of `String`, of class types and of the containers are available where
-the containers are.
+**[T2]** `IHashable`, `combineHash`, the conformances of the builtin scalar types, of enum
+types and of vector, matrix, array, tuple, `Optional` and pointer types, and the conformances
+that the compiler provides for structs are available on every target on which the types
+themselves are. The conformances of `String`, of class types and of the containers are
+available where the containers are.
 
 **[T3]** A container type is not among the types that can cross the boundary to native code: it
 cannot be the type of a parameter or of the result of a method of a COM interface, or of a
@@ -597,15 +638,13 @@ function that is imported from or exported to native code.
 - A `for` loop over the elements of a container. A program counts from zero to `count`.
 - Further containers, such as a set, a queue or a dictionary without an order, and further
   operations, such as sorting a list or appending all the elements of another list.
-- The number of the entry of a key. A program changes the value of a key by writing a new value
-  to `dictionary[key]`, and reaches a value where it is only by its number ([D8]).
+- The number of the entry of a key. A program replaces the value of a key by writing a new
+  value to `dictionary[key]`, and modifies a value in place only by its number ([D8]).
 - An entry as one value, such as a tuple of a key and a value. A program reads the key and the
   value of an entry separately.
 - `keys` and `values` as values of their own ([D8]).
 - Operators. `==` and `!=` are not defined for containers, and `IHashable` defines no operator
   ([H1]).
-- Conformances to `IHashable` of vector, matrix, array, tuple, `Optional` and pointer types. A
-  struct with a field of such a type declares the two methods itself ([H5]).
 - A way to lend the elements of a list to native code. A later proposal can add an explicit
   operation for it; this one only excludes containers from native signatures ([T3]).
 - A choice of allocator. The containers take their memory from where objects of classes do.
@@ -628,7 +667,7 @@ with several owners can put a container in a field of a class.
 **Copying the elements with every copy of the container.** This is the simplest rule that gives
 value semantics, and what C++ does. A Slang program cannot pass a reference to a value or move
 it, so every call that takes a list would copy it. Deferring the copy keeps the meaning and
-removes the cost where no one changes the copy.
+removes the cost where no one modifies the copy.
 
 **Containers that are moved and not copied.** Rust makes the cost of a copy visible by requiring
 `clone()`. That needs rules for values that cannot be copied and for lending a value to a
@@ -646,11 +685,11 @@ the word of the core module, whose arrays have `getCount()`. Many languages say 
 would differ from the core module, or `size`, which could be taken for a number of bytes. A
 list has `append` and not `add`, because `add` suggests arithmetic.
 
-**Guaranteeing that a violated requirement ends the program.** Swift checks every index. A
+**Guaranteeing that a false precondition ends the program.** Swift checks every index. A
 guarantee would put a comparison into every access, also in the inner loops of programs that
 have been tested, and would oblige every implementation to end the program in a specified way.
-The proposal states the requirement on the program and recommends the check for programs that
-are compiled for debugging, where the cost is welcome.
+The proposal states the precondition and recommends the check for programs that are compiled
+for debugging, where the cost is welcome.
 
 **A subscript of a dictionary that returns `V`.** C# and C++ do this. Reading a key that is
 absent then has to be an error in the program, or has to add an entry (see below), and a program
@@ -660,7 +699,7 @@ optional value for every key, `if (let value = dictionary[key])` reads and tests
 and writing `none` removes the entry.
 
 **A subscript that adds a missing key with a default value.** C++ does this for `operator[]`.
-A read would then change the dictionary, and `V` would need a default value, which a class
+A read would then modify the dictionary, and `V` would need a default value, which a class
 reference does not have.
 
 **A dictionary without an order.** A hash table that promises no order can remove an entry in
@@ -691,7 +730,7 @@ share is a change that can be proposed on its own.
 
 **Conformances that a class writes itself.** A class could say when two of its objects are the
 same key, as classes do in C#, Java and Python. Such a conformance usually reads the fields of
-the object, and they can change while a reference to the object is a key of a dictionary; the
-entry can then no longer be found. A reference has one identity that never changes, and the
-proposal makes it the only way in which a class is a key ([H6]). A program that looks objects up
-by their state uses a struct with that state as the key.
+the object, and they can be modified while a reference to the object is a key of a dictionary;
+the entry can then no longer be found. A reference has one identity for as long as the object
+exists, and the proposal makes it the only way in which a class is a key ([H6]). A program
+that looks objects up by their state uses a struct with that state as the key.

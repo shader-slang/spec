@@ -128,8 +128,9 @@ void example()
     }
     ages["Alan"] = none;                // removes the entry
 
+    int total = 0;
     for (int i = 0; i < ages.count; i++)
-        ages.values[i] += 1;            // visits the entries in the order they were added
+        total += ages.values[i];        // visits the entries in the order they were added
 }
 ```
 
@@ -168,9 +169,10 @@ What a programmer needs to know:
 - **A container holds its elements.** An element that is a reference to an object of a class
   keeps the object alive, and the container releases the reference when the element is removed
   or replaced, or when the container itself goes away.
-- **An element can be modified in place.** `points[i].x = 1` and `rows[i].append(7)` modify
-  the element inside the list, and an element can be the argument of a `ref` or `inout`
-  parameter.
+- **An element of a list can be modified in place.** `points[i].x = 1` and
+  `rows[i].append(7)` modify the element inside the list, and an element can be the argument
+  of a `ref` or `inout` parameter. A value of a dictionary cannot: a program reads the value,
+  changes the copy and writes it back with `dictionary[key] = value`.
 - **An index has to be valid.** An index of a list has to be in range, and so does the number
   of an entry of a dictionary. These are preconditions of the operations that take an index: a
   program that performs one of them with an index that is out of range is in error, and the
@@ -207,8 +209,8 @@ The rules below are numbered so that they can be referred to.
 - An operation **modifies a container** when it writes or modifies a part of the contents and
   keeps the rest. These are the operations that this proposal declares `[mutating]`, the `set`
   accessor of the subscript of a dictionary, and every write or modification through the `ref`
-  accessor of a subscript. An assignment to a variable of a container type writes the variable
-  and modifies no container.
+  accessor of the subscript of a list. An assignment to a variable of a container type writes
+  the variable and modifies no container.
 - Two containers **share** their contents from the time one is made as a copy of the other
   until one of them is modified, written or released. Sharing has no effect on the result of
   any operation. It only decides how long some operations take ([C2]).
@@ -278,17 +280,19 @@ first.append(7);        // `rows[0]` is as it was
 rows[0] = first;        // writes the element
 ```
 
-**[V5] An element has a location.** `list[index]` and `dictionary.values[index]` have a `ref`
-accessor: they denote the element or the value inside the container, and not a copy of it. An
-assignment to it writes the element. An assignment to a part of an element, such as
-`points[i].x = 1`, and a call of a `[mutating]` method on an element, such as
-`rows[i].append(7)`, modify the element in place, and an element can be the argument of a `ref`
-or `inout` parameter. Each of these modifies the container ([C2]), and none of them copies the
-element.
+**[V5] An element of a list has a location.** `list[index]` has a `ref` accessor: it denotes
+the element inside the list, and not a copy of it. An assignment to it writes the element. An
+assignment to a part of an element, such as `points[i].x = 1`, and a call of a `[mutating]`
+method on an element, such as `rows[i].append(7)`, modify the element in place, and an element
+can be the argument of a `ref` or `inout` parameter. Each of these modifies the list ([C2]),
+and none of them copies the element.
 
 The location is in use until the assignment, the method or the call that uses it completes.
-For that time the program must not copy the container, assign to it, or perform a `[mutating]`
+For that time the program must not copy the list, assign to it, or perform a `[mutating]`
 operation on it.
+
+A dictionary gives out no location: `dictionary[key]`, `keys[index]` and `values[index]` have
+no `ref` accessor, and what a program reads from them is a copy ([V4], [D5], [D8]).
 
 ### What operations cost
 
@@ -537,7 +541,7 @@ public struct Dictionary<K : IHashable, V>
     [mutating] public void clear();
 
     public property Keys keys { get; }
-    public property Values values { get; ref; }
+    public property Values values { get; }
 
     public struct Keys
     {
@@ -546,7 +550,7 @@ public struct Dictionary<K : IHashable, V>
 
     public struct Values
     {
-        public __subscript(int index) -> V { get; ref; }
+        public __subscript(int index) -> V { get; }
     }
 }
 
@@ -580,7 +584,7 @@ type, a value of `V` that is `none` is a value like any other, and it is stored.
 
 `dictionary[key]` has no `ref` accessor, and a compound assignment such as
 `dictionary[key] += 1` is not available on an `Optional<V>`. A program reads the value, computes
-the new one and writes it. A value is modified in place through `values` ([D8]).
+the new one and writes it. No operation modifies a value inside a dictionary.
 
 **[D6] `remove`.** `dictionary.remove(key)` removes the entry of `key` and returns `true`. When
 there is no such entry, it leaves the dictionary as it is and returns `false`.
@@ -595,14 +599,13 @@ keys nor their hash codes have a part in the order.
 
 `dictionary.keys[index]` and `dictionary.values[index]` have the precondition that `index` is
 the number of an entry: at least zero and less than `count`. `keys[index]` returns the key of
-that entry; it has a `get` accessor only, because the key of an entry is never written.
-`values[index]` is the value of that entry: it has `get` and `ref` accessors, so the value can
-be read, written, and modified in place ([V5]). Writing or modifying a value modifies the
-dictionary.
+that entry, and `values[index]` returns its value. Each has a `get` accessor only: the key of
+an entry is never written, and a program writes the value of an entry with `dictionary[key]`
+([D5]).
 
-This proposal defines `keys` and `values` as the operands of these subscripts only. What a
-program gets when it stores one of them in a variable, passes it to a function or assigns to it
-is unspecified.
+This proposal defines `keys` and `values` as the operands of these subscripts only. A program
+cannot assign to either, and what it gets when it stores one of them in a variable or passes
+it to a function is unspecified.
 
 **[D9] `addIfNotExists`.** `dictionary.addIfNotExists(key, value)` adds an entry with that key
 and value as the last entry and returns `true`, when the dictionary has no entry of `key`. When
@@ -641,8 +644,12 @@ function that is imported from or exported to native code.
 - A `for` loop over the elements of a container. A program counts from zero to `count`.
 - Further containers, such as a set, a queue or a dictionary without an order, and further
   operations, such as sorting a list or appending all the elements of another list.
-- The number of the entry of a key. A program replaces the value of a key by writing a new
-  value to `dictionary[key]`, and modifies a value in place only by its number ([D8]).
+- Modifying a value inside a dictionary. `dictionary[key]` and `values[index]` give a copy of
+  the value, so a program that changes a part of a value reads it, changes the copy and writes
+  it back. When the value is a container, the copy shares its contents with the value in the
+  dictionary, and the change copies them ([C2]). A later revision can give the value of an
+  entry a location, as an element of a list has ([V5]).
+- The number of the entry of a key.
 - An entry as one value, such as a tuple of a key and a value. A program reads the key and the
   value of an entry separately.
 - `keys` and `values` as values of their own ([D8]).

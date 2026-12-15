@@ -148,8 +148,7 @@ What a programmer needs to know:
 - **Temporaries live until the end of the full expression.** A value that no variable holds,
   such as the result of a call that is used as an operand, is released when the whole
   expression around it has been evaluated, as in C++. In `useHandle(makeFile().handle)` the
-  file is still open while `useHandle` runs. The rule has no exceptions: it also holds for a
-  temporary of an operand that is evaluated conditionally and of the pattern of an `expand`.
+  file is still open while `useHandle` runs.
 - **Cycles are not collected**, and global variables are not released when the program ends.
 
 Detailed Explanation
@@ -344,12 +343,12 @@ expression that contains the call. It follows that:
 - when an error is thrown out of a full expression, the temporaries that it has created are
   released on the way out.
 
-The rule holds for every temporary, wherever in the full expression it is created:
+Which temporaries a full expression creates, and how many, can depend on how it is evaluated:
 
 - **Operands that are evaluated conditionally.** The second and the third operand of `?:` and
   the right operand of `&&` and `||` are evaluated only on some paths, and an operand that is
   not evaluated creates no temporary. A temporary that is created while such an operand is
-  evaluated lives until the end of the full expression like any other: in
+  evaluated lives until the end of the full expression: in
   `useHandle(flag ? makeFile().handle : 0)` the file is open while `useHandle` runs, when
   `flag` is true.
 - **Patterns of `expand`.** The pattern of an `expand` expression is evaluated once for each

@@ -230,8 +230,8 @@ for parameters:
   caller. A function changes a container of its caller through an `inout` parameter, and gives
   its caller a new one through an `out` parameter.
 - A container that a callee stores in an `out` parameter is transferred to the argument when
-  the call returns. The compiler guarantees the transfer: the container is not copied, and
-  nothing in the callee shares its contents afterwards.
+  the call returns. The compiler guarantees the transfer: no copy of the container is made for
+  it, so the transfer by itself leaves nothing that shares the contents.
 - An `inout` parameter has no such guarantee. The argument may be transferred to the parameter
   and back, or it may be copied to the parameter when the call begins and copied back when the
   call returns. The program sees the same contents either way. When the argument is copied,
@@ -432,8 +432,9 @@ without this proposal.
   never changes.
 
 Two keys that are not identical may have the same hash code. A dictionary still tells them
-apart, but [C4] holds only when that is rare. The conformances of [H3], [H5] and [H6] meet
-these requirements.
+apart, but [C4] holds only when that is rare. The conformances of [H3] and [H6] meet these
+requirements, and so do the methods that the compiler provides for a struct ([H5]) when the
+conformances of the types of its fields do.
 
 **[H3] Conformances that the module provides.**
 

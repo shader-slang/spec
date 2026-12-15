@@ -18,7 +18,8 @@ Status: Design Review
 
 Implementation: [PR 15193](https://github.com/shader-slang/slang/pull/15193),
 [PR 15194](https://github.com/shader-slang/slang/pull/15194),
-[PR 15195](https://github.com/shader-slang/slang/pull/15195)
+[PR 15195](https://github.com/shader-slang/slang/pull/15195),
+[PR 15200](https://github.com/shader-slang/slang/pull/15200)
 
 Author: Yong He
 

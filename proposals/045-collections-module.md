@@ -422,18 +422,21 @@ the list has no such element. They examine the elements one after another.
 ### `IHashable`
 
 ```slang
+public typealias HashCode = uint;
+
 public interface IHashable
 {
     bool isIdenticalTo(This other);
-    uint getHashCode();
+    HashCode getHashCode();
 }
 
-public uint combineHash(uint first, uint second);
+public HashCode combineHash(HashCode first, HashCode second);
 ```
 
 **[H1]** A type conforms to `IHashable` to let its values be keys. `a.isIdenticalTo(b)` says
-whether `a` and `b` are the same key, and `getHashCode()` returns a number that a dictionary
-uses to find a key quickly.
+whether `a` and `b` are the same key, and `getHashCode()` returns a *hash code*: a number that
+a dictionary uses to find a key quickly. `HashCode` is the type of a hash code, and it is an
+alias of `uint`.
 
 Being identical is not the equality of numbers. `==`, `equals` of `IComparable` in the core
 module and `isEqualTo` of `IEquatable` in `slang.numerics` compare two values as numbers, and
@@ -623,10 +626,10 @@ guarantees that a program can rely on.
 types are available on the targets on which classes are, which are the CPU host targets. It is
 an error to use a container type in code that is compiled for another target.
 
-**[T2]** `IHashable`, `combineHash`, the conformances of the builtin scalar types, of enum
-types and of vector, matrix, array, tuple, `Optional` and pointer types, and the conformances
-that the compiler provides for structs are available on every target on which the types
-themselves are. The conformances of `String`, of class types and of the containers are
+**[T2]** `IHashable`, `HashCode`, `combineHash`, the conformances of the builtin scalar types,
+of enum types and of vector, matrix, array, tuple, `Optional` and pointer types, and the
+conformances that the compiler provides for structs are available on every target on which the
+types themselves are. The conformances of `String`, of class types and of the containers are
 available where the containers are.
 
 **[T3]** A container type is not among the types that can cross the boundary to native code: it

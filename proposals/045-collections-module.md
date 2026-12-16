@@ -294,6 +294,18 @@ operation on it.
 A dictionary gives out no location: `dictionary[key]`, `keys[index]` and `values[index]` have
 no `ref` accessor, and what a program reads from them is a copy ([V4], [D5], [D8]).
 
+**[V6] A container is not a constant.** It is an error to declare a `static const` variable
+whose type is a container type or contains one, as a struct with a field of a container type
+does. The rule includes a variable whose type contains a container only once a type parameter
+of a generic is replaced by a type. The contents of a container are created when the program
+runs, so a container cannot be the value of a constant. A `static` variable that is not `const`
+can hold a container:
+
+```slang
+static const ArrayList<int> primes = ArrayList<int>();   // error
+static ArrayList<int> squares = ArrayList<int>();        // a list that the program fills in
+```
+
 ### What operations cost
 
 **[C1]** Copying a container takes constant time, whatever the number of its elements or
@@ -367,7 +379,7 @@ public struct ArrayList<T> : IRWArray<T>
     public property int capacity { get; }
     [mutating] public void reserve(int minimumCapacity);
 
-    [mutating] public TResult withElementPointer<TResult, TFunc : IFunc<TResult, Ptr<T>, int>>(
+    [mutating] public TResult lendElementPointer<TResult, TFunc : IFunc<TResult, Ptr<T>, int>>(
         TFunc body);
 }
 
@@ -426,7 +438,7 @@ with another capacity.
 to `value` ([H1]), and `list.lastIndexOf(value)` returns the highest. Both return `none` when
 the list has no such element. They examine the elements one after another.
 
-**[A12] Lending the elements.** `list.withElementPointer(body)` calls `body` with a pointer to
+**[A12] Lending the elements.** `list.lendElementPointer(body)` calls `body` with a pointer to
 the element at index zero and with `count`, and returns what `body` returns. The elements are
 adjacent in memory in the order of the list, so the element at index `i` is `pointer[i]`.
 `body` can read and write the elements through the pointer and pass the pointer to native code.
@@ -435,16 +447,20 @@ list and of no copy that was made before the call.
 
 The pointer is valid until `body` returns, and a program must not use it afterwards.
 
-The list is *lent* until `body` returns. A program can read a lent list. For the time that the
-list is lent, the program must not assign to it or perform a `[mutating]` operation on it,
-which includes an assignment to an element ([V5]), and it must not make a copy of the list
-that still exists when `body` returns. A program that does one of these ends with an error
-message, at the latest when `body` returns ([P3]).
+The list is *lent* until `body` returns. A lent list is empty: its `count` is zero, and a copy
+of it that the program makes is an empty list. The pointer is therefore the only way to the
+elements, and no copy of the list sees what `body` writes through it. When `body` returns, the
+list holds the elements again, as `body` left them.
+
+A lent list must be empty when `body` returns. A program that has added elements to the list
+or has assigned a list with elements to it, so that the list is not empty at that time, ends
+with an error message ([P3]). Room that a program reserves for a lent list ([A10]) need not
+remain after `body` returns.
 
 ```slang
 var samples = ArrayList<float>();
 // ...
-let written = samples.withElementPointer(
+let written = samples.lendElementPointer(
     (Ptr<float> pointer, int count) => nativeFilter(pointer, count));
 ```
 
@@ -648,9 +664,9 @@ message that names the operation, rather than to go on. It is encouraged not to 
 the checks in a program that is not compiled for debugging. Both are recommendations, not
 guarantees that a program can rely on.
 
-**[P3]** What [A12] rules out for a lent list is not among the errors of [P1]: the program ends
-with an error message, whether or not it is compiled for debugging, because native code could
-otherwise write through a pointer to elements that the list no longer has.
+**[P3]** A lent list that is not empty when `body` returns ([A12]) is not among the errors of
+[P1]: the program ends with an error message, whether or not it is compiled for debugging,
+because the list would otherwise lose the elements that it got while it was lent.
 
 ### Targets
 
@@ -667,7 +683,7 @@ available where the containers are.
 **[T3]** A container type is not among the types that can cross the boundary to native code: it
 cannot be the type of a parameter or of the result of a method of a COM interface, or of a
 function that is imported from or exported to native code. A program hands the elements of a
-list to native code for the time of a call with `withElementPointer` ([A12]).
+list to native code for the time of a call with `lendElementPointer` ([A12]).
 
 ### What this proposal leaves out
 

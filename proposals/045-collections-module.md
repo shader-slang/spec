@@ -176,8 +176,8 @@ What a programmer needs to know:
 - **An index has to be valid.** An index of a list has to be in range, and so does the number
   of an entry of a dictionary. These are preconditions of the operations that take an index: a
   program that performs one of them with an index that is out of range is in error, and the
-  language does not say what happens then. An implementation is encouraged to detect the error
-  in a program that is compiled for debugging. Looking up a key has no precondition:
+  language does not say what happens then. An implementation *should* detect the error in a
+  program that is compiled for debugging ([P2]). Looking up a key has no precondition:
   `dictionary[key]` is an `Optional`, and it is `none` when the dictionary has no entry for the
   key.
 - **A key type conforms to `IHashable`.** The builtin scalar types, enum types, pointer types,
@@ -644,25 +644,47 @@ that entry, and `values[index]` returns its value. Each has a `get` accessor onl
 an entry is never written, and a program writes the value of an entry with `dictionary[key]`
 ([D5]).
 
-This proposal defines `keys` and `values` as the operands of these subscripts only. A program
-cannot assign to either, and what it gets when it stores one of them in a variable or passes
-it to a function is unspecified.
-
 **[D9] `addIfNotExists`.** `dictionary.addIfNotExists(key, value)` adds an entry with that key
 and value as the last entry and returns `true`, when the dictionary has no entry of `key`. When
 it has one, the operation leaves the dictionary as it is and returns `false`.
 
+**[D10] `keys` and `values` are values.** `dictionary.keys` is a value of the type
+`Dictionary<K, V>.Keys`, and `dictionary.values` is a value of the type
+`Dictionary<K, V>.Values`. A program cannot assign to either property. It can store such a
+value in a variable, pass it to a function and return it from one, and the value is copied
+wherever a value of a struct type is.
+
+The value has the keys, or the values, of the entries that the dictionary had when the program
+read the property, by the numbers that the entries had then. An operation on the dictionary
+afterwards has no effect on the value, as it has none on a copy of the dictionary ([V1]):
+
+```slang
+let keys = ages.keys;       // the keys of `ages` as they are now
+ages.remove(keys[0]);       // `keys[0]` is still the key of the entry that was removed
+```
+
+The precondition of the subscript of such a value is that `index` is at least zero and less
+than the `count` that the dictionary had when the program read the property.
+
+Reading `keys` or `values` takes constant time and copies no key and no value: the value
+shares them with the dictionary, as a copy of a container shares its contents. An operation
+that modifies the dictionary while a variable or a temporary still holds the value can
+therefore take the additional time of [C2]. The value is a holder of every reference in the
+keys or the values that it has, as a container is ([E1]). The rules for where a container type
+can be used ([V6], [T1], [T3]) apply to `Keys` and `Values` as well.
+
 ### Errors in the program
 
 **[P1]** A program is in error when it performs an operation whose precondition is false
-([A4], [A6], [A7], [A8], [D8], [H2]), and when it does what [V5] rules out while a location is
-in use. This proposal does not guarantee what happens then.
+([A4], [A6], [A7], [A8], [D8], [D10], [H2]), and when it does what [V5] rules out while a
+location is in use. This proposal does not guarantee what happens then.
 
-**[P2]** An implementation is encouraged to detect a false precondition of [A4], [A6], [A7],
-[A8] or [D8] in a program that is compiled for debugging, and then to end the program with a
-message that names the operation, rather than to go on. It is encouraged not to spend time on
-the checks in a program that is not compiled for debugging. Both are recommendations, not
-guarantees that a program can rely on.
+**[P2]** An implementation *should* detect a false precondition of [A4], [A6], [A7], [A8],
+[D8] or [D10] in a program that is compiled for debugging, and *should* then end the program
+with a message that names the operation, rather than go on. It *should not* spend time on the
+checks in a program that is not compiled for debugging. *Should* and *should not* have the
+meaning that [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119.html) gives them: they are
+recommendations to an implementation, and not guarantees that a program can rely on.
 
 **[P3]** A lent list that is not empty when `body` returns ([A12]) is not among the errors of
 [P1]: the program ends with an error message, whether or not it is compiled for debugging,
@@ -687,6 +709,11 @@ list to native code for the time of a call with `lendElementPointer` ([A12]).
 
 ### What this proposal leaves out
 
+Each item below is left out to keep this proposal small, and not because it is unwanted.
+Several of them would be useful to have, such as a `for` loop over a container, further
+containers and operations, and modifying a value inside a dictionary, and later proposals can
+add them.
+
 - A `for` loop over the elements of a container. A program counts from zero to `count`.
 - Further containers, such as a set, a queue or a dictionary without an order, and further
   operations, such as sorting a list or appending all the elements of another list.
@@ -698,7 +725,8 @@ list to native code for the time of a call with `lendElementPointer` ([A12]).
 - The number of the entry of a key.
 - An entry as one value, such as a tuple of a key and a value. A program reads the key and the
   value of an entry separately.
-- `keys` and `values` as values of their own ([D8]).
+- The number of keys or values that a value of `Keys` or `Values` has ([D10]). A program reads
+  `count` of the dictionary when it reads the property.
 - Operators. `==` and `!=` are not defined for containers, and `IHashable` defines no operator
   ([H1]).
 - A pointer to the elements of a list that a program can keep beyond one call ([A12]), and a
@@ -744,8 +772,9 @@ list has `append` and not `add`, because `add` suggests arithmetic.
 **Guaranteeing that a false precondition ends the program.** Swift checks every index. A
 guarantee would put a comparison into every access, also in the inner loops of programs that
 have been tested, and would oblige every implementation to end the program in a specified way.
-The proposal states the precondition and recommends the check for programs that are compiled
-for debugging, where the cost is welcome.
+The proposal states the precondition and says that an implementation *should* check it in a
+program that is compiled for debugging, where the cost is welcome ([P2]). That is a
+recommendation in the sense of RFC 2119, and not a *must*.
 
 **A subscript of a dictionary that returns `V`.** C# and C++ do this. Reading a key that is
 absent then has to be an error in the program, or has to add an entry (see below), and a program

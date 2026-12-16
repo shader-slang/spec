@@ -366,6 +366,9 @@ public struct ArrayList<T> : IRWArray<T>
 
     public property int capacity { get; }
     [mutating] public void reserve(int minimumCapacity);
+
+    [mutating] public TResult withElementPointer<TResult, TFunc : IFunc<TResult, Ptr<T>, int>>(
+        TFunc body);
 }
 
 extension<T : IHashable> ArrayList<T> : IHashable
@@ -422,6 +425,28 @@ with another capacity.
 `lastIndexOf`. `list.indexOf(value)` returns the lowest index of an element that is identical
 to `value` ([H1]), and `list.lastIndexOf(value)` returns the highest. Both return `none` when
 the list has no such element. They examine the elements one after another.
+
+**[A12] Lending the elements.** `list.withElementPointer(body)` calls `body` with a pointer to
+the element at index zero and with `count`, and returns what `body` returns. The elements are
+adjacent in memory in the order of the list, so the element at index `i` is `pointer[i]`.
+`body` can read and write the elements through the pointer and pass the pointer to native code.
+The operation modifies the list ([C2]): a write through the pointer writes an element of this
+list and of no copy that was made before the call.
+
+The pointer is valid until `body` returns, and a program must not use it afterwards.
+
+The list is *lent* until `body` returns. A program can read a lent list. For the time that the
+list is lent, the program must not assign to it or perform a `[mutating]` operation on it,
+which includes an assignment to an element ([V5]), and it must not make a copy of the list
+that still exists when `body` returns. A program that does one of these ends with an error
+message, at the latest when `body` returns ([P3]).
+
+```slang
+var samples = ArrayList<float>();
+// ...
+let written = samples.withElementPointer(
+    (Ptr<float> pointer, int count) => nativeFilter(pointer, count));
+```
 
 ### `IHashable`
 
@@ -623,6 +648,10 @@ message that names the operation, rather than to go on. It is encouraged not to 
 the checks in a program that is not compiled for debugging. Both are recommendations, not
 guarantees that a program can rely on.
 
+**[P3]** What [A12] rules out for a lent list is not among the errors of [P1]: the program ends
+with an error message, whether or not it is compiled for debugging, because native code could
+otherwise write through a pointer to elements that the list no longer has.
+
 ### Targets
 
 **[T1]** A container keeps its contents on the heap, like an object of a class. The container
@@ -637,7 +666,8 @@ available where the containers are.
 
 **[T3]** A container type is not among the types that can cross the boundary to native code: it
 cannot be the type of a parameter or of the result of a method of a COM interface, or of a
-function that is imported from or exported to native code.
+function that is imported from or exported to native code. A program hands the elements of a
+list to native code for the time of a call with `withElementPointer` ([A12]).
 
 ### What this proposal leaves out
 
@@ -655,8 +685,8 @@ function that is imported from or exported to native code.
 - `keys` and `values` as values of their own ([D8]).
 - Operators. `==` and `!=` are not defined for containers, and `IHashable` defines no operator
   ([H1]).
-- A way to lend the elements of a list to native code. A later proposal can add an explicit
-  operation for it; this one only excludes containers from native signatures ([T3]).
+- A pointer to the elements of a list that a program can keep beyond one call ([A12]), and a
+  way to lend the keys or the values of a dictionary to native code.
 - A choice of allocator. The containers take their memory from where objects of classes do.
   SP #037 proposes an allocator interface; a container that uses one would be a different type.
 - Containers in shader code. A container whose capacity is fixed at compile time could exist

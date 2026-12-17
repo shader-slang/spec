@@ -7,7 +7,9 @@ table that finds a value by its key and keeps its entries in the order in which 
 added. A container is a *value*, like a struct or an array: a copy of a container has its own
 elements, and a function cannot modify a container of its caller unless the caller passes it as
 `inout` or `out`. Copying a container takes constant time, because the elements are copied only
-when one of the copies is modified afterwards.
+when one of the copies is modified afterwards. Both containers are sequences in the sense of
+SP #047: a loop `for (x in container)` visits the elements of a list, or the entries of a
+dictionary, in their order.
 
 The proposal also adds the interface `IHashable`, to which a type conforms so that its values
 can be the keys of a dictionary. The builtin scalar types, enum types, vector, matrix, array,
@@ -104,8 +106,8 @@ import slang.collections;
 float average(ArrayList<float> samples)
 {
     float sum = 0;
-    for (int i = 0; i < samples.count; i++)
-        sum += samples[i];
+    for (sample in samples)
+        sum += sample;
     return sum / samples.count;
 }
 
@@ -129,8 +131,8 @@ void example()
     ages["Alan"] = none;                // removes the entry
 
     int total = 0;
-    for (int i = 0; i < ages.count; i++)
-        total += ages.values[i];        // visits the entries in the order they were added
+    for (entry in ages)                 // visits the entries in the order they were added
+        total += entry.value;           // `entry.key` is the key
 }
 ```
 
@@ -173,22 +175,25 @@ What a programmer needs to know:
   `rows[i].append(7)` modify the element inside the list, and an element can be the argument
   of a `ref` or `inout` parameter. A value of a dictionary cannot: a program reads the value,
   changes the copy and writes it back with `dictionary[key] = value`.
-- **An index has to be valid.** An index of a list has to be in range, and so does the number
-  of an entry of a dictionary. These are preconditions of the operations that take an index: a
-  program that performs one of them with an index that is out of range is in error, and the
-  language does not say what happens then. An implementation *should* detect the error in a
-  program that is compiled for debugging ([P2]). Looking up a key has no precondition:
-  `dictionary[key]` is an `Optional`, and it is `none` when the dictionary has no entry for the
-  key.
+- **An index has to be valid.** An index of a list has to be in range. This is a precondition
+  of the operations that take an index: a program that performs one of them with an index that
+  is out of range is in error, and the language does not say what happens then. An
+  implementation *should* detect the error in a program that is compiled for debugging ([P2]).
+  Looking up a key has no precondition: `dictionary[key]` is an `Optional`, and it is `none`
+  when the dictionary has no entry for the key.
 - **A key type conforms to `IHashable`.** The builtin scalar types, enum types, pointer types,
   `String` and the containers do, and so do vectors, matrices, arrays, tuples and `Optional`
   values whose element types do. So does every class type: a reference is a key by the
   identity of its object. A struct conforms by declaring it, and the compiler compares and
   hashes its fields. The relation that decides whether two keys are the same is not `==`: two
   floating-point keys are the same when their bits are.
-- **The entries of a dictionary keep their order.** They are numbered in the order in which
-  they were added, and a program visits them with `keys[i]` and `values[i]` for `i` from zero
-  to `count - 1`.
+- **The entries of a dictionary keep their order.** `for (entry in dictionary)` visits them in
+  the order in which they were added, and `entry.key` and `entry.value` are the key and the
+  value of an entry. The entries have no numbers: a program reaches an entry by its key or
+  with a loop.
+- **A loop visits the contents that the container had when the loop began.** The body of a
+  loop can add to the container that the loop runs over, or remove from it, and the loop is
+  not affected.
 - **Containers exist where classes do**: on host targets, and not in shader code.
 
 Detailed Explanation
@@ -271,7 +276,8 @@ containers then refer to the same object, exactly as two copies of a struct with
 class type do.
 
 **[V4] Reading an element gives a copy.** The value that the `get` accessor of a subscript,
-`removeLast` or `removeAt` returns is a value of its own. Modifying it does not modify the
+`removeLast` or `removeAt` returns is a value of its own, and so is the element or the entry
+that a loop over a container visits ([A13], [D10]). Modifying it does not modify the
 container:
 
 ```slang
@@ -291,8 +297,9 @@ The location is in use until the assignment, the method or the call that uses it
 For that time the program must not copy the list, assign to it, or perform a `[mutating]`
 operation on it.
 
-A dictionary gives out no location: `dictionary[key]`, `keys[index]` and `values[index]` have
-no `ref` accessor, and what a program reads from them is a copy ([V4], [D5], [D8]).
+A dictionary gives out no location: `dictionary[key]` has no `ref` accessor, and what a program
+reads from it is a copy, as is the entry that a loop over a dictionary visits ([V4], [D5],
+[D10]).
 
 **[V6] A container is not a constant.** It is an error to declare a `static const` variable
 whose type is a container type or contains one, as a struct with a field of a container type
@@ -332,14 +339,18 @@ void appendOne(inout ArrayList<int> list)
 }
 ```
 
-**[C4]** `count`, reading an element of a list, `removeLast`, `keys[index]` and `values[index]`
-take constant time. `append` takes constant time on average over a sequence of calls. `insert`
-and `removeAt` take time proportional to the number of elements that follow `index`. `indexOf`
-and `lastIndexOf` take time proportional to the number of elements that they examine.
-`containsKey`, `addIfNotExists`, and reading or writing a value with the subscript of a
-dictionary take constant time on average, provided that few keys of the dictionary have the
-same hash code. Removing an entry, with `remove` or by writing `none`, takes in addition time
-proportional to the number of entries that follow it, because they keep their order ([D8]).
+**[C4]** `count`, reading an element of a list and `removeLast` take constant time. `append`
+takes constant time on average over a sequence of calls. `insert` and `removeAt` take time
+proportional to the number of elements that follow `index`. `indexOf` and `lastIndexOf` take
+time proportional to the number of elements that they examine. `containsKey`, `addIfNotExists`,
+`remove`, and reading or writing a value with the subscript of a dictionary take constant time
+on average, provided that few keys of the dictionary have the same hash code. Removing an
+entry, with `remove` or by writing `none`, is among them: the entries keep their order ([D8]),
+and a removal still does not take time in proportion to their number.
+
+**[C5]** `makeIterator()` takes constant time ([A13], [D10]). A loop that visits all the
+elements of a list, or all the entries of a dictionary, takes time proportional to their
+number, apart from the time that its body takes.
 
 ### Elements and their lifetime
 
@@ -362,7 +373,7 @@ SP #042).
 ### `ArrayList<T>`
 
 ```slang
-public struct ArrayList<T> : IRWArray<T>
+public struct ArrayList<T> : IRWArray<T>, IEnumerable<T>
 {
     public __init();
 
@@ -381,6 +392,12 @@ public struct ArrayList<T> : IRWArray<T>
 
     [mutating] public TResult lendElementPointer<TResult, TFunc : IFunc<TResult, Ptr<T>, int>>(
         TFunc body);
+
+    public struct Iterator : IIterator<T>
+    {
+        [mutating] public Optional<T> next();
+    }
+    public Iterator makeIterator();
 }
 
 extension<T : IHashable> ArrayList<T> : IHashable
@@ -464,6 +481,31 @@ let written = samples.lendElementPointer(
     (Ptr<float> pointer, int count) => nativeFilter(pointer, count));
 ```
 
+**[A13] Iteration.** `ArrayList<T>` conforms to `IEnumerable<T>` of SP #047, so
+`for (element in list)` visits the elements in the order of the list, and generic code that is
+written for sequences accepts a list. `list.makeIterator()` returns an iterator, a value of the
+type `ArrayList<T>.Iterator`, whose `next()` returns the elements one after the other and then
+`none`.
+
+The iterator has the elements that the list had when `makeIterator()` was called. An operation
+on the list afterwards has no effect on what the iterator returns, as it has none on a copy of
+the list ([V1]). The body of a loop can therefore modify the list that the loop runs over:
+
+```slang
+for (sample in samples)
+{
+    if (sample < 0)
+        samples.append(-sample);    // the loop visits the elements that `samples` had
+}
+```
+
+The iterator shares the elements with the list, as a copy of the list does. Making it copies no
+element ([C5]), it is a holder of every reference in the elements ([E1]), and an operation that
+modifies the list while the iterator exists, as the `append` above does, can take the
+additional time of [C2]. The iterator of a loop exists until the loop ends. The rules for
+where a container type can be used ([V6], [T1], [T3]) apply to the type of the iterator as
+well.
+
 ### `IHashable`
 
 ```slang
@@ -530,9 +572,9 @@ conformances of the types of its fields do.
 - `ArrayList<T>` conforms when `T` does: two lists are identical when they have the same number
   of elements and the elements at each index are identical.
 - `Dictionary<K, V>` conforms when `V` does: two dictionaries are identical when they have the
-  same number of entries and the entries with each number ([D8]) have identical keys and
-  identical values. Two dictionaries that hold the same entries in different orders are not
-  identical.
+  same number of entries and the entries at each position of their orders ([D8]) have identical
+  keys and identical values. Two dictionaries that hold the same entries in different orders
+  are not identical.
 
 The capacity of a list and whether two containers share have no part in these relations.
 
@@ -569,7 +611,13 @@ a struct ([H5]) combines the hash codes of the fields with it, and a struct that
 ### `Dictionary<K, V>`
 
 ```slang
-public struct Dictionary<K : IHashable, V>
+public struct KeyValuePair<K, V>
+{
+    public K key;
+    public V value;
+}
+
+public struct Dictionary<K : IHashable, V> : IEnumerable<KeyValuePair<K, V>>
 {
     public __init();
 
@@ -581,18 +629,11 @@ public struct Dictionary<K : IHashable, V>
     [mutating] public bool remove(K key);
     [mutating] public void clear();
 
-    public property Keys keys { get; }
-    public property Values values { get; }
-
-    public struct Keys
+    public struct Iterator : IIterator<KeyValuePair<K, V>>
     {
-        public __subscript(int index) -> K { get; }
+        [mutating] public Optional<KeyValuePair<K, V>> next();
     }
-
-    public struct Values
-    {
-        public __subscript(int index) -> V { get; }
-    }
+    public Iterator makeIterator();
 }
 
 extension<K : IHashable, V : IHashable> Dictionary<K, V> : IHashable {}
@@ -633,55 +674,56 @@ there is no such entry, it leaves the dictionary as it is and returns `false`.
 **[D7] `clear`.** `dictionary.clear()` removes all entries.
 
 **[D8] The order of the entries.** The entries of a dictionary are in the order in which they
-were added, and they are numbered from zero in that order. An entry that is added is the last
-one. Writing the value of an entry does not move the entry. When an entry is removed, the
-entries after it keep their order, and the number of each is one less than before. Neither the
-keys nor their hash codes have a part in the order.
-
-`dictionary.keys[index]` and `dictionary.values[index]` have the precondition that `index` is
-the number of an entry: at least zero and less than `count`. `keys[index]` returns the key of
-that entry, and `values[index]` returns its value. Each has a `get` accessor only: the key of
-an entry is never written, and a program writes the value of an entry with `dictionary[key]`
-([D5]).
+were added. An entry that is added is the last one, also when the dictionary had an entry of
+the same key before and that entry was removed. Writing the value of an entry does not move the
+entry. When an entry is removed, the other entries keep their order. Neither the keys nor their
+hash codes have a part in the order. A loop visits the entries in this order ([D10]); the
+entries have no numbers, and no operation reaches an entry by its position in the order.
 
 **[D9] `addIfNotExists`.** `dictionary.addIfNotExists(key, value)` adds an entry with that key
 and value as the last entry and returns `true`, when the dictionary has no entry of `key`. When
 it has one, the operation leaves the dictionary as it is and returns `false`.
 
-**[D10] `keys` and `values` are values.** `dictionary.keys` is a value of the type
-`Dictionary<K, V>.Keys`, and `dictionary.values` is a value of the type
-`Dictionary<K, V>.Values`. A program cannot assign to either property. It can store such a
-value in a variable, pass it to a function and return it from one, and the value is copied
-wherever a value of a struct type is.
+**[D10] Iteration.** `Dictionary<K, V>` conforms to `IEnumerable<KeyValuePair<K, V>>` of
+SP #047, so `for (entry in dictionary)` visits the entries in their order ([D8]), and generic
+code that is written for sequences accepts a dictionary. `KeyValuePair<K, V>` is a struct with
+the two fields `key` and `value`: in the loop, `entry.key` is the key of the entry and
+`entry.value` is its value. `dictionary.makeIterator()` returns an iterator, a value of the
+type `Dictionary<K, V>.Iterator`, whose `next()` returns the entries one after the other and
+then `none`.
 
-The value has the keys, or the values, of the entries that the dictionary had when the program
-read the property, by the numbers that the entries had then. An operation on the dictionary
-afterwards has no effect on the value, as it has none on a copy of the dictionary ([V1]):
+What a loop visits is a copy of the entry ([V4]). The key of an entry is never written, and a
+program writes the value of an entry with `dictionary[key]` ([D5]).
+
+The iterator has the entries that the dictionary had when `makeIterator()` was called. An
+operation on the dictionary afterwards has no effect on what the iterator returns, as it has
+none on a copy of the dictionary ([V1]). The body of a loop can therefore modify the dictionary
+that the loop runs over:
 
 ```slang
-let keys = ages.keys;       // the keys of `ages` as they are now
-ages.remove(keys[0]);       // `keys[0]` is still the key of the entry that was removed
+for (entry in ages)
+{
+    if (entry.value < 18)
+        ages.remove(entry.key);     // the loop visits every entry that `ages` had
+}
 ```
 
-The precondition of the subscript of such a value is that `index` is at least zero and less
-than the `count` that the dictionary had when the program read the property.
-
-Reading `keys` or `values` takes constant time and copies no key and no value: the value
-shares them with the dictionary, as a copy of a container shares its contents. An operation
-that modifies the dictionary while a variable or a temporary still holds the value can
-therefore take the additional time of [C2]. The value is a holder of every reference in the
-keys or the values that it has, as a container is ([E1]). The rules for where a container type
-can be used ([V6], [T1], [T3]) apply to `Keys` and `Values` as well.
+The iterator shares the entries with the dictionary, as a copy of the dictionary does. Making
+it copies no key and no value ([C5]), it is a holder of every reference in the entries ([E1]),
+and an operation that modifies the dictionary while the iterator exists, as the `remove` above
+does, can take the additional time of [C2]. The iterator of a loop exists until the loop ends.
+The rules for where a container type can be used ([V6], [T1], [T3]) apply to the type of the
+iterator as well.
 
 ### Errors in the program
 
 **[P1]** A program is in error when it performs an operation whose precondition is false
-([A4], [A6], [A7], [A8], [D8], [D10], [H2]), and when it does what [V5] rules out while a
-location is in use. This proposal does not guarantee what happens then.
+([A4], [A6], [A7], [A8], [H2]), and when it does what [V5] rules out while a location is in
+use. This proposal does not guarantee what happens then.
 
-**[P2]** An implementation *should* detect a false precondition of [A4], [A6], [A7], [A8],
-[D8] or [D10] in a program that is compiled for debugging, and *should* then end the program
-with a message that names the operation, rather than go on. It *should not* spend time on the
+**[P2]** An implementation *should* detect a false precondition of [A4], [A6], [A7] or [A8] in
+a program that is compiled for debugging, and *should* then end the program with a message
+that names the operation, rather than go on. It *should not* spend time on the
 checks in a program that is not compiled for debugging. *Should* and *should not* have the
 meaning that [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119.html) gives them: they are
 recommendations to an implementation, and not guarantees that a program can rely on.
@@ -710,23 +752,20 @@ list to native code for the time of a call with `lendElementPointer` ([A12]).
 ### What this proposal leaves out
 
 Each item below is left out to keep this proposal small, and not because it is unwanted.
-Several of them would be useful to have, such as a `for` loop over a container, further
-containers and operations, and modifying a value inside a dictionary, and later proposals can
-add them.
+Several of them would be useful to have, such as further containers and operations, and
+modifying a value inside a dictionary, and later proposals can add them.
 
-- A `for` loop over the elements of a container. A program counts from zero to `count`.
 - Further containers, such as a set, a queue or a dictionary without an order, and further
   operations, such as sorting a list or appending all the elements of another list.
-- Modifying a value inside a dictionary. `dictionary[key]` and `values[index]` give a copy of
-  the value, so a program that changes a part of a value reads it, changes the copy and writes
-  it back. When the value is a container, the copy shares its contents with the value in the
+- Modifying a value inside a dictionary. `dictionary[key]` and a loop give a copy of the
+  value, so a program that changes a part of a value reads it, changes the copy and writes it
+  back. When the value is a container, the copy shares its contents with the value in the
   dictionary, and the change copies them ([C2]). A later revision can give the value of an
   entry a location, as an element of a list has ([V5]).
-- The number of the entry of a key.
-- An entry as one value, such as a tuple of a key and a value. A program reads the key and the
-  value of an entry separately.
-- The number of keys or values that a value of `Keys` or `Values` has ([D10]). A program reads
-  `count` of the dictionary when it reads the property.
+- An entry by its position in the order ([D8]), and a loop that visits the entries backwards
+  or begins at an entry other than the first.
+- A sequence of the keys alone, or of the values alone, of a dictionary. A loop visits the
+  entries and reads `entry.key` or `entry.value`.
 - Operators. `==` and `!=` are not defined for containers, and `IHashable` defines no operator
   ([H1]).
 - A pointer to the elements of a list that a program can keep beyond one call ([A12]), and a
@@ -787,13 +826,23 @@ and writing `none` removes the entry.
 A read would then modify the dictionary, and `V` would need a default value, which a class
 reference does not have.
 
-**A dictionary without an order.** A hash table that promises no order can remove an entry in
-constant time, by moving the last entry into its place. The order of its entries then depends on
-the hash codes and on what was added and removed before, and a program easily comes to depend on
-an order that holds only on one machine or with one version of the module. The proposal makes
-the order of insertion the default and pays for it with a removal that moves the entries after
-the removed one ([C4]). A program that needs the faster removal should choose it knowingly: a
-later proposal can add an `UnorderedDictionary` for it.
+**A dictionary without an order.** A hash table that promises no order is free to keep its
+entries wherever their hash codes put them. The order in which a loop visits them then depends
+on the hash codes and on what was added and removed before, and a program easily comes to
+depend on an order that holds only on one machine or with one version of the module. Keeping
+the order of insertion does not change what the operations of a dictionary cost ([C4], [C5]),
+so the proposal makes it the order of every dictionary.
+
+**Entries with numbers.** An earlier revision of this proposal numbered the entries of a
+dictionary in their order and read them with `keys[index]` and `values[index]`, because the
+language had no loop over a sequence. Numbers that stay dense have to change when an entry is
+removed: the removal renumbers every entry after it and takes time in proportion to their
+number. With the loop of SP #047 a program visits the entries without numbers, and a removal
+takes constant time on average.
+
+**An entry as a tuple.** A loop over a dictionary could visit tuples of a key and a value. A
+program would read the parts as `entry._0` and `entry._1`, at least until a loop variable can
+take a tuple apart. `entry.key` and `entry.value` say what they are.
 
 **Specified hash codes.** A program could then store hash codes. Leaving them unspecified lets
 an implementation improve the hash functions, and vary them between runs if collisions ever need

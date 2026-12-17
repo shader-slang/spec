@@ -297,9 +297,17 @@ of a string literal are the UTF-8 encoding of the characters that the literal de
 operation of this proposal requires that the bytes of a string are valid UTF-8, and none
 changes a byte in order to make them so.
 
-**[V3] Constants.** A string literal is a constant. A `static const` variable of the type
-`String` whose initial value is a string literal is allowed, as it is today. The operations of
-this proposal are not constant expressions: their results are created when the program runs.
+**[V3] A string is not a constant.** It is an error to declare a `static const` variable
+whose type is `String` or `StringBuilder`, or contains one of them, as a struct with a field of
+the type `String` does. The rule is the one that [V6] of SP #045 states for a container, and it
+holds for the same reason: the bytes of a string are created when the program runs, also when
+the string is made from a string literal. A string literal can be written wherever a string is
+needed, and a `static` variable that is not `const` can hold a string:
+
+```slang
+static const String title = "viewer";    // error
+static String lastMessage = "";          // a string that the program replaces
+```
 
 ### What operations cost
 
@@ -776,8 +784,8 @@ its contents. The declarations of this proposal are available on the targets on 
 containers of SP #045 are, which are the CPU host targets. It is an error to use one of them
 in code that is compiled for another target.
 
-**[T2]** The proposal does not change how the type `String` and string literals can be used
-in code that is compiled for another target.
+**[T2]** Apart from [V3], the proposal does not change how the type `String` and string
+literals can be used in code that is compiled for another target.
 
 ### What this proposal leaves out
 
@@ -800,6 +808,8 @@ proposals can add them.
   the compiler writes for a struct from its fields, as it writes one to `IHashable`.
 - Regular expressions, and comparisons and conversions that depend on a language or a region.
 - Writing text to the console or to a file.
+- A `static const` variable of the type `String` whose initial value is a string literal
+  ([V3]).
 - `String` as the result or as an `out` parameter of a native function ([N7]).
 - A choice of allocator, as for the containers.
 - Strings in shader code beyond what the language has today ([T2]).

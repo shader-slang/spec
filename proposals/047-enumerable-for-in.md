@@ -2,9 +2,10 @@ SP #047: `IEnumerable` and the `for`-`in` loop
 =================
 
 This proposal adds a loop that visits the elements of a sequence one after the other,
-`for (x in sequence)`, and the two interfaces that make a type a sequence: `IEnumerable<T>`,
-which gives out an iterator, and `IIterator<T>`, whose only method returns the next element or
-`none`. Arrays conform, and so do the containers of the `collections` module (SP #045).
+`for (x in sequence)`, and the interface that makes a type a sequence: `IEnumerable<T>`. A
+sequence hands out its elements through a *cursor*, a value that records how far a traversal
+has come; the sequence reads the element at a cursor and moves the cursor on. Arrays conform,
+and so do the containers of the `collections` module (SP #045). The loop is part of Slang 202c.
 
 Status
 ------
@@ -38,16 +39,23 @@ anything else, and paid that price.
 What such a sequence can do cheaply is hand out its elements in order. The language needs a way
 for a type to say that it can, and a loop that uses it.
 
+The way has to be cheap for an array as well. Arrays are values in Slang, and on a GPU an array
+often lives in a buffer: a loop over it has to read each element where the array is stored, as
+the counting loop above does.
+
 Related Work
 ------------
 
 **Swift** has `Sequence` with `makeIterator()`, and `IteratorProtocol` with a mutating `next()`
 that returns an optional element. `for x in sequence` calls the two. The element type is an
-associated type of both protocols.
+associated type of both protocols. `Collection` adds positions: an associated type `Index`,
+`startIndex`, `index(after:)` and a subscript that takes an index. An index means something only
+together with its collection, and a mutation of the collection can invalidate it.
 
 **Rust** has `IntoIterator` with `into_iter()`, and `Iterator` with `next()` that returns an
 `Option`. `for x in sequence` calls the two, and the loop takes the sequence by value, by
-reference or by mutable reference, depending on what the program writes.
+reference or by mutable reference, depending on what the program writes. An iterator over a
+container borrows the container, so the compiler rejects a loop whose body modifies it.
 
 **C#** has `IEnumerable<T>` with `GetEnumerator()`, and `IEnumerator<T>` with `MoveNext()` and
 `Current`. `foreach (var x in sequence)` calls them. The loop also accepts a type that has the
@@ -56,14 +64,15 @@ throws an exception at the next step.
 
 **C++** has the range-based `for (auto x : range)`, which calls `begin()` and `end()` and
 advances an iterator from the one to the other. A modification of a container during the loop
-can invalidate the iterators, and the behavior is then undefined.
+can invalidate the iterators, and the behavior is then undefined. The Flux library builds its
+sequences on cursors instead: the sequence, and not the cursor, reads an element and advances.
 
 **Python** has `__iter__` and `__next__`, which raises `StopIteration` at the end, and
 `for x in sequence`.
 
-This proposal follows Swift: an iterator has one method that returns an optional element, and
-the loop is written with `in`. It differs in where the element type is declared (see
-*Alternatives Considered*).
+This proposal takes the syntax with `in` and the optional result from Swift. It differs from the
+iterators of Swift, Rust and C# in who reads the elements: the sequence does, at a cursor, as
+with the indices of a Swift `Collection` (see *Alternatives Considered*).
 
 Proposed Approach
 -----------------
@@ -98,22 +107,18 @@ struct IntRange : IEnumerable<int>
     int first;
     int end;
 
-    struct Iterator : IIterator<int>
+    // A cursor is the next integer that the range hands out.
+    typealias Cursor = int;
+
+    Cursor makeCursor() { return first; }
+
+    Optional<int> readAndMoveNext(inout Cursor cursor)
     {
-        int current;
-        int end;
-
-        [mutating]
-        Optional<int> next()
-        {
-            if (current >= end)
-                return none;
-            current++;
-            return current - 1;
-        }
+        if (cursor >= end)
+            return none;
+        cursor++;
+        return cursor - 1;
     }
-
-    Iterator makeIterator() { return Iterator(first, end); }
 }
 
 let six = sum(IntRange(0, 4));
@@ -123,135 +128,160 @@ What a programmer needs to know:
 
 - **`for (x in sequence)` runs its body once for each element**, in the order of the sequence.
   `x` is the element. It is a new variable in each iteration, and the body cannot assign to it.
+  `for (let x in sequence)` is the same loop.
 - **`break` and `continue` work as in every loop.**
-- **A type is a sequence by conforming to `IEnumerable<T>`.** It declares a type `Iterator`
-  and a method `makeIterator()`. The iterator has one method, `next()`, which returns the next
-  element, or `none` when there is none left.
+- **The loop is part of Slang 202c.** A module in an earlier language version cannot use it.
+- **A type is a sequence by conforming to `IEnumerable<T>`.** It declares a type `Cursor`, a
+  method `makeCursor()` that returns a cursor at the first element, and a method
+  `readAndMoveNext` that returns the element at a cursor and moves the cursor to the next
+  element, or returns `none` when no element is left.
 - **Arrays are sequences**, and so are `ArrayList` and `Dictionary` of SP #045.
-- **A loop over a value visits the elements that the value had when the loop began.** An array
-  and a container are values, so the body of a loop can modify the array or the container that
-  the loop runs over, and the loop is not affected.
+- **The body of a loop must not add an element to the sequence that the loop visits, or remove
+  one from it.** The behavior of a program that does is undefined.
 
 Detailed Explanation
 --------------------
 
 The rules below are numbered so that they can be referred to.
 
-### The interfaces
+### The interface
 
 ```slang
-interface IIterator<T>
-{
-    [mutating] Optional<T> next();
-}
-
 interface IEnumerable<T>
 {
-    associatedtype Iterator : IIterator<T>;
-    Iterator makeIterator();
+    associatedtype Cursor;
+    Cursor makeCursor();
+    Optional<T> readAndMoveNext(inout Cursor cursor);
 }
 ```
 
-**[I1]** The two interfaces are declarations of the core module. `T` is the *element type*.
+**[I1]** The interface is a declaration of the core module, in every language version. `T` is
+the *element type*. A *sequence* is a value of a type that conforms to `IEnumerable<T>`.
 
-**[I2] `next`.** An *iterator* is a value of a type that conforms to `IIterator<T>`. It produces
-elements one at a time: `next()` returns the next element and advances the iterator, or returns
-`none` when the iterator has produced every element.
+**[I2] Cursors.** A *cursor* of a sequence is a value of the associated type `Cursor`. It
+records a position in a traversal of the sequence: it is *at* an element, or it is *past the
+last element*. A cursor does not hold the elements, and a program reads an element through the
+sequence.
 
-**[I3]** Once `next()` has returned `none`, a later call *should* return `none` as well. The
-loop of this proposal does not make such a call ([L3]). *Should* has the meaning that
-[RFC 2119](https://www.rfc-editor.org/rfc/rfc2119.html) gives it.
+**[I3] `makeCursor`.** `makeCursor()` returns a cursor at the first element of the sequence, or
+past the last element when the sequence has none. Every call returns such a cursor, and the
+cursors of a sequence are independent of each other.
 
-**[I4] `makeIterator`.** A *sequence* is a value of a type that conforms to `IEnumerable<T>`.
-`makeIterator()` returns an iterator that produces the elements of the sequence, beginning with
-the first. The type of that iterator is the associated type `Iterator`.
+**[I4] `readAndMoveNext`.** When `cursor` is at an element, `readAndMoveNext(cursor)` returns
+that element and moves `cursor` to the element after it, or past the last element when there is
+none. When `cursor` is past the last element, the method returns `none` and leaves `cursor`
+there.
 
-**[I5]** The interfaces do not say what an iterator produces when its sequence is modified
-after the call of `makeIterator()`, or whether a second call of `makeIterator()` on the same
-sequence produces the same elements again. Each conformance says so for its type; [A2] does for
-arrays.
+**[I5] Validity.** A cursor is *valid* for the sequence whose `makeCursor()` returned it, until
+an element is added to that sequence or removed from it. The behavior of `readAndMoveNext` is
+undefined when its cursor is not valid for the sequence that the method is called on. An
+assignment to an element of the sequence leaves a cursor valid. Assigning a value to a sequence
+as a whole removes its elements and adds those of the value; for a type with a fixed number of
+elements, such as an array, it assigns to each element instead.
+
+**[I6]** A type that conforms can state more than [I5] does about its cursors, and a program
+that depends on that is a program for that type.
 
 ### The loop
 
 ```
 for-in-statement:
-    'for' '(' identifier 'in' expression ')' statement
+    'for' '(' 'let'? identifier 'in' expression ')' statement
 ```
 
 **[L1] Syntax.** A statement that begins with `for (`, an identifier and `in` is a `for`-`in`
-loop, unless the token after `in` is `=`, `;` or `,`. The identifier is the *loop variable*, the
-expression is the *sequence expression*, and the statement is the *body*. `in` keeps its other
-uses: it is not a reserved word, and `for (int in = 0; in < n; in++)`, `for (int in; ...)` and
-`for (int in, step = 1; ...)` are ordinary `for` loops that declare a variable named `in`.
+loop, unless the token after `in` is `=`, `;` or `,`. So is a statement that begins with
+`for (`, `let`, an identifier and `in`, with the same exception. The identifier in front of `in`
+is the *loop variable*, the expression is the *sequence expression*, and the statement is the
+*body*. `in` keeps its other uses: it is not a reserved word, and `for (int in = 0; in < n;
+in++)`, `for (int in; ...)` and `for (int in, step = 1; ...)` are ordinary `for` loops that
+declare a variable named `in`.
 
-**[L2] The sequence.** The type of the sequence expression conforms to `IEnumerable<T>` for some
-type `T`. The loop evaluates the sequence expression once and calls `makeIterator()` on the
-result once, before the first iteration. It keeps the iterator in a variable that the program
-cannot name, and that variable goes out of scope when the loop ends.
+**[L2] Language version.** The `for`-`in` loop is part of Slang 202c. A module whose language
+version (SP #012) is earlier and that contains a `for`-`in` loop is ill-formed, and the compiler
+reports an error for the loop.
 
-**[L3] Iterations.** The loop then repeats the following. It calls `next()` on the iterator.
-When the result is `none`, the loop ends, and the statement after the loop is executed. When
-the result holds a value, the loop initializes the loop variable with that value and executes
-the body.
+**[L3] `var`.** `for (var x in sequence)` is ill-formed, and the compiler reports an error that
+says so. The loop variable holds a copy of the element ([L6]), and a variable that the body
+could assign to would read as a way to change the element.
 
-**[L4] The loop variable.** The loop variable has the type `T`. It is a new variable in each
-iteration, it is immutable like a variable that `let` declares, and its scope is the body. It
-hides a declaration of the same name around the loop. It holds a copy of the element: nothing
-that the body does with it changes the sequence.
+**[L4] The sequence.** The type of the sequence expression conforms to `IEnumerable<T>` for some
+type `T`. The loop evaluates the sequence expression once, before the first iteration, and calls
+`makeCursor()` on the sequence once. It keeps the cursor in a variable that the program cannot
+name, and that variable goes out of scope when the loop ends.
 
-**[L5] Leaving the loop.** `break` in the body ends the loop, and `continue` ends the current
-iteration and goes on with the next call of `next()`. A `for`-`in` loop can have a label, which
-`break` and `continue` in a loop inside the body can name, and it accepts the attributes that a
-`for` loop accepts.
+**[L5] Iterations.** The loop then repeats the following. It calls `readAndMoveNext` on the
+sequence with the cursor. When the result is `none`, the loop ends, and the statement after the
+loop is executed. When the result holds a value, the loop initializes the loop variable with
+that value and executes the body.
 
-**[L6] Equivalence.** A `for`-`in` loop
+**[L6] The loop variable.** The loop variable has the type `T`. It is a new variable in each
+iteration, it is immutable like a variable that `let` declares, with or without the `let` in the
+loop, and its scope is the body. It hides a declaration of the same name around the loop. It
+holds a copy of the element: nothing that the body does with it changes the sequence.
+
+**[L7] Leaving the loop.** `break` in the body ends the loop, and `continue` ends the current
+iteration and goes on with the next call of `readAndMoveNext`. A `for`-`in` loop can have a
+label, which `break` and `continue` in a loop inside the body can name, and it accepts the
+attributes that a `for` loop accepts.
+
+**[L8] Equivalence.** A `for`-`in` loop
 
 ```slang
 for (x in sequence)
     body
 ```
 
-behaves as the following loop does, where `iterator` stands for a name that the program cannot
-use:
+behaves as the following loop does, where `cursor` stands for a name that the program cannot
+use, except that the sequence expression is evaluated once ([L4]):
 
 ```slang
-for (var iterator = sequence.makeIterator();;)
+for (var cursor = sequence.makeCursor();;)
 {
-    if (let x = iterator.next())
+    if (let x = sequence.readAndMoveNext(cursor))
         body
     else
         break;
 }
 ```
 
-**[L7]** Whether a `for`-`in` loop accepts a sequence expression whose type does not conform to
-`IEnumerable<T>` but has a method `makeIterator` is unspecified. A program must not rely on
-either answer.
+**[L9] Modifications during the loop.** It is unspecified whether the loop reads the elements
+from the place that the sequence expression names, or from a copy of the sequence that it makes
+before the first iteration. A program must not depend on either:
+
+- The body must not add an element to the sequence that the loop visits or remove one from it,
+  directly or through a function that it calls. The behavior of a program that does is
+  undefined ([I5]).
+- When the body assigns to an element that the loop has not visited yet, it is unspecified
+  whether the loop visits the old value of that element or the new one. An assignment to an
+  element that the loop has visited does not affect the loop.
+
+**[L10]** Whether a `for`-`in` loop accepts a sequence expression whose type does not conform to
+`IEnumerable<T>` but has the methods `makeCursor` and `readAndMoveNext` is unspecified. A
+program must not rely on either answer.
 
 ### Arrays
 
-**[A1]** An array type `T[N]` conforms to `IEnumerable<T>`. Its iterator produces the elements
-in the order of their indices, `N` of them.
+**[A1]** An array type `T[N]` conforms to `IEnumerable<T>`. A traversal visits the elements in
+the order of their indices, `N` of them.
 
-**[A2]** An array is a value, and so is its iterator: the iterator produces the elements that
-the array had when `makeIterator()` was called. An assignment to the array or to one of its
-elements afterwards, in the body of a loop or elsewhere, does not change what the iterator
-produces. Every call of `makeIterator()` returns an iterator that begins with the first
-element.
+**[A2]** An array has a fixed number of elements, so a cursor of an array stays valid ([I5]).
+`readAndMoveNext` returns the value that the element has at the time of the call. For a loop,
+[L9] applies:
 
 ```slang
 int values[3] = { 1, 2, 3 };
 for (value in values)
-    values[2] = 30;     // the loop still visits 1, 2 and 3
+    values[2] = 30;     // the third iteration gets 3 or 30
 ```
 
-**[A3]** The name of the iterator type of an array is unspecified. A program refers to it as
-the associated type `Iterator`.
+**[A3]** The cursor type of an array is unspecified. A program refers to it as the associated
+type `Cursor`.
 
 ### Targets
 
-**[T1]** The loop and the two interfaces are available on every target, and so is the
-conformance of arrays. A conformance of another type is available where that type is.
+**[T1]** The loop and the interface are available on every target, and so is the conformance of
+arrays. A conformance of another type is available where that type is.
 
 ### What this proposal leaves out
 
@@ -265,20 +295,61 @@ Each item below is left out to keep this proposal small. Later proposals can add
 - Operations on sequences, such as `map`, `filter`, counting the elements or collecting them
   into a container.
 - An interface for a sequence that can be visited backwards or from an index.
+- A check, at compile time or at run time, that a sequence is not modified during a loop.
 - The derivative of a `for`-`in` loop under automatic differentiation.
 
 Alternatives Considered
 -----------------------
 
-**The element type as an associated type.** Swift declares `associatedtype Element` in both
-protocols and ties the two together with a constraint. Generic code then names the element type
-through the sequence: `S.Element`, and `where S.Element == int` for a function that sums
-integers. This proposal makes the element type a parameter of the interfaces instead, as the
-core module already does for `IArray<T>`: `S : IEnumerable<int>` states the same requirement in
-one place, and the type of `next()` is `Optional<int>` without a step through an equality
-constraint between associated types. The price is that a type could in principle conform to
-`IEnumerable<int>` and to `IEnumerable<float>`; one type `Iterator` cannot serve both, so in
-practice a type has one element type.
+**An iterator that hands out the elements by itself.** This is the design of Swift, Rust and
+C#, and of the first draft of this proposal: `IEnumerable<T>` had one method, `makeIterator()`,
+and the iterator conformed to `IIterator<T>`, whose one method `next()` returned the next
+element or `none`. The loop kept the iterator and never went back to the sequence.
+
+An iterator that works without its sequence has to reach the elements on its own, so it either
+refers to the sequence or holds it. Rust and C++ iterators refer to it, and Swift's iterator of
+an array holds the array, which is cheap there because an array is a reference to storage that
+is copied on write. Neither is open to Slang. A struct cannot refer to a variable or to a field
+of a buffer, and pointers do not exist on every target. So the iterator of an array `T[N]` has
+to contain a `T[N]`, and `makeIterator()` copies the array into it. A loop over an array of 256
+elements in a constant buffer then copies 256 elements before its first iteration, also when it
+leaves after the first one, where the counting loop reads only the elements that it visits. A
+compiler can remove such a copy in some cases and not in others, for example when the body
+writes to the array, and a programmer cannot tell from the source which case a loop is. For a
+language whose arrays are values and whose programs run on GPUs, the loop over an array would
+be one to avoid, and generic code over `IEnumerable<T>` would be slower for an array than the
+same code over `IArray<T>`.
+
+The copy came with a property that this proposal gives up: a loop over an iterator that holds
+its sequence visits the elements that the sequence had when the loop began, so the body could
+modify the sequence, and the first draft promised that. The promise is what requires the copy.
+With a cursor the sequence keeps its elements and the loop keeps a position, and the price is
+the rule that the sequence must not gain or lose an element meanwhile ([I5], [L9]). C++ has the
+same rule for its containers, and Rust enforces it at compile time.
+
+A cursor is also less than an iterator in one respect: it cannot be passed on without its
+sequence. A function that goes on with a traversal takes the sequence and the cursor.
+
+**A cursor with separate operations**, such as `isAtEnd(cursor)`, `read(cursor)` and
+`moveNext(cursor)`, or the `MoveNext()` and `Current` of C#. Reading then has a precondition,
+that the cursor is at an element, and every use has to keep the calls in step. One method that
+returns an optional element has no such state, and `if (let ...)` reads the element and tests
+for the end in one step. It is also one call per element where the interface is dispatched at
+run time.
+
+**A pair of positions**, `begin()` and `end()`, as in C++. It is a cursor with a second position
+to compare it with. A sequence that computes its elements, or that does not know where it ends
+before it gets there, would have to make up an end position; `readAndMoveNext` says that the
+traversal is over by returning `none`.
+
+**The element type as an associated type.** Swift declares `associatedtype Element` and generic
+code names the element type through the sequence: `S.Element`, and `where S.Element == int` for
+a function that sums integers. This proposal makes the element type a parameter of the
+interface instead, as the core module already does for `IArray<T>`: `S : IEnumerable<int>`
+states the same requirement in one place, and the type of `readAndMoveNext` is `Optional<int>`
+without a step through an equality constraint on an associated type. The price is that a type
+could in principle conform to `IEnumerable<int>` and to `IEnumerable<float>`; one type `Cursor`
+and one method `readAndMoveNext` cannot serve both, so in practice a type has one element type.
 
 **A keyword `foreach`.** C# has one. It would be a new reserved word, and programs that use the
 name would break. `for` with `in` needs no reserved word ([L1]).
@@ -291,27 +362,29 @@ sequence from a declaration without looking far ahead.
 the element, and a loop that states it could only repeat it or ask for a conversion. The form
 can be added later without changing the meaning of the loops of this proposal.
 
-**An iterator with two operations**, `moveNext()` and `current`, as in C#. An iterator then has
-a state in which `current` has no meaning, before the first step and after the last one, and
-every use has to keep the two calls in step. One method that returns an optional element has no
-such state, and `if (let ...)` reads the element and tests for the end in one step.
-
-**A pair of positions**, `begin()` and `end()`, as in C++. It suits a sequence that is stored
-in memory, and makes a sequence that computes its elements imitate one. It also lets a program
-keep a position in a container that has changed since, which the language would have to rule
-out or leave undefined.
+**`for (var x in sequence)` with a loop variable that the body can assign to.** The variable
+would still be a copy of the element, and `x = 0` in the body would change nothing in the
+sequence, which is not what the loop appears to say. The form is an error ([L3]), so that a
+later proposal can give it the meaning that a reader expects, a variable that refers to the
+element.
 
 **An interface with a count and a subscript.** This is what `IArray<T>` is, and generic code
 for arrays keeps using it. It does not describe a sequence without cheap numbering, which is
 the reason for this proposal.
 
-**An iterator that reads the sequence while the loop runs**, so that a loop sees modifications
-that its body makes. A loop over a container that is modified during the loop is then an error
-that has to be detected (C#, Java, Python) or left undefined (C++). Arrays and the containers of
-SP #045 are values, and a copy of a container takes constant time, so the iterator of each can
-hold a copy and every loop is well defined ([A2]).
+**Detecting a modification during a loop**, as C#, Java and Python do. A container would keep a
+count of its modifications, a cursor would keep a copy of it, and every step would compare the
+two and report a difference. That is a field in every container and every cursor, a test in
+every step, and a way to report the failure that a GPU target does not have. This proposal
+leaves the behavior undefined ([L9]); an implementation is free to detect the case, in a debug
+build for example.
 
-**Requiring the conformance in the loop.** [L7] leaves open whether a type that has the methods
+**The loop in every language version.** The loop is new syntax, and a module states the language
+that it is written in with its language version (SP #012). Slang 202c is the version that the
+loop becomes part of ([L2]); the interface is a declaration of the core module and needs no
+such rule ([I1]).
+
+**Requiring the conformance in the loop.** [L10] leaves open whether a type that has the methods
 without the conformance is accepted. Requiring the conformance would let the compiler report a
 missing one in terms of the loop; accepting the methods is what C# does, and it lets a type
 that cannot conform, for lack of a single element type for example, still be used in a loop.

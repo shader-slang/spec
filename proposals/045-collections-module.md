@@ -98,7 +98,8 @@ approaches of C++ and Rust would make every argument of a container type expensi
 Proposed Approach
 -----------------
 
-A program imports the module and uses the containers like any other type:
+A program imports the module and uses the containers like any other type. The loops in the
+example are `for`-`in` loops (SP #047), which are part of Slang 202c:
 
 ```slang
 import slang.collections;
@@ -191,9 +192,10 @@ What a programmer needs to know:
   the order in which they were added, and `entry.key` and `entry.value` are the key and the
   value of an entry. The entries have no numbers: a program reaches an entry by its key or
   with a loop.
-- **A loop visits the contents that the container had when the loop began.** The body of a
-  loop can add to the container that the loop runs over, or remove from it, and the loop is
-  not affected.
+- **A loop must not add to its container or remove from it.** The body of a loop over a
+  container can write an element of the list, or the value of an entry of the dictionary.
+  It must not add an element or an entry to that container or remove one: the behavior of a
+  program that does is undefined (SP #047).
 - **Containers exist where classes do**: on host targets, and not in shader code.
 
 Detailed Explanation
@@ -348,7 +350,7 @@ on average, provided that few keys of the dictionary have the same hash code. Re
 entry, with `remove` or by writing `none`, is among them: the entries keep their order ([D8]),
 and a removal still does not take time in proportion to their number.
 
-**[C5]** `makeIterator()` takes constant time ([A13], [D10]). A loop that visits all the
+**[C5]** `makeCursor()` takes constant time ([A13], [D10]). A loop that visits all the
 elements of a list, or all the entries of a dictionary, takes time proportional to their
 number, apart from the time that its body takes.
 
@@ -393,11 +395,9 @@ public struct ArrayList<T> : IRWArray<T>, IEnumerable<T>
     [mutating] public TResult lendElementPointer<TResult, TFunc : IFunc<TResult, Ptr<T>, int>>(
         TFunc body);
 
-    public struct Iterator : IIterator<T>
-    {
-        [mutating] public Optional<T> next();
-    }
-    public Iterator makeIterator();
+    // `Cursor` is the cursor type that `IEnumerable<T>` requires ([A13]).
+    public Cursor makeCursor();
+    public Optional<T> readAndMoveNext(inout Cursor cursor);
 }
 
 extension<T : IHashable> ArrayList<T> : IHashable
@@ -483,28 +483,31 @@ let written = samples.lendElementPointer(
 
 **[A13] Iteration.** `ArrayList<T>` conforms to `IEnumerable<T>` of SP #047, so
 `for (element in list)` visits the elements in the order of the list, and generic code that is
-written for sequences accepts a list. `list.makeIterator()` returns an iterator, a value of the
-type `ArrayList<T>.Iterator`, whose `next()` returns the elements one after the other and then
-`none`.
+written for sequences accepts a list. `list.makeCursor()` returns a cursor at the element with
+the index zero, and `list.readAndMoveNext(cursor)` returns the elements one after the other and
+then `none`. The type `ArrayList<T>.Cursor` is unspecified.
 
-The iterator has the elements that the list had when `makeIterator()` was called. An operation
-on the list afterwards has no effect on what the iterator returns, as it has none on a copy of
-the list ([V1]). The body of a loop can therefore modify the list that the loop runs over:
+`readAndMoveNext` has the precondition that its cursor is valid ([I5] of SP #047): the cursor
+comes from `makeCursor()` of this list, and no element was added to the list or removed from it
+since. `append`, `insert`, `removeLast`, `removeAt`, `clear`, lending the elements ([A12]) and
+assigning another list to the variable add or remove elements. Writing an element ([A4]) does
+not.
+
+The body of a loop over a list therefore must not add an element to that list or remove one
+from it ([L9] of SP #047). It can add to another list:
 
 ```slang
+ArrayList<float> flipped;
 for (sample in samples)
 {
     if (sample < 0)
-        samples.append(-sample);    // the loop visits the elements that `samples` had
+        flipped.append(-sample);    // `samples.append(-sample)` would be undefined behavior
 }
 ```
 
-The iterator shares the elements with the list, as a copy of the list does. Making it copies no
-element ([C5]), it is a holder of every reference in the elements ([E1]), and an operation that
-modifies the list while the iterator exists, as the `append` above does, can take the
-additional time of [C2]. The iterator of a loop exists until the loop ends. The rules for
-where a container type can be used ([V6], [T1], [T3]) apply to the type of the iterator as
-well.
+A loop may hold a copy of its list until the loop ends ([L9] of SP #047). The copy shares the
+elements with the list ([C1]) and is a holder of every reference in them ([E1]), so writing
+an element of the list in the body can take the additional time of [C2].
 
 ### `IHashable`
 
@@ -629,11 +632,9 @@ public struct Dictionary<K : IHashable, V> : IEnumerable<KeyValuePair<K, V>>
     [mutating] public bool remove(K key);
     [mutating] public void clear();
 
-    public struct Iterator : IIterator<KeyValuePair<K, V>>
-    {
-        [mutating] public Optional<KeyValuePair<K, V>> next();
-    }
-    public Iterator makeIterator();
+    // `Cursor` is the cursor type that `IEnumerable<KeyValuePair<K, V>>` requires ([D10]).
+    public Cursor makeCursor();
+    public Optional<KeyValuePair<K, V>> readAndMoveNext(inout Cursor cursor);
 }
 
 extension<K : IHashable, V : IHashable> Dictionary<K, V> : IHashable {}
@@ -688,45 +689,53 @@ it has one, the operation leaves the dictionary as it is and returns `false`.
 SP #047, so `for (entry in dictionary)` visits the entries in their order ([D8]), and generic
 code that is written for sequences accepts a dictionary. `KeyValuePair<K, V>` is a struct with
 the two fields `key` and `value`: in the loop, `entry.key` is the key of the entry and
-`entry.value` is its value. `dictionary.makeIterator()` returns an iterator, a value of the
-type `Dictionary<K, V>.Iterator`, whose `next()` returns the entries one after the other and
-then `none`.
+`entry.value` is its value. `dictionary.makeCursor()` returns a cursor at the first entry, and
+`dictionary.readAndMoveNext(cursor)` returns the entries one after the other and then `none`.
+The type `Dictionary<K, V>.Cursor` is unspecified.
 
 What a loop visits is a copy of the entry ([V4]). The key of an entry is never written, and a
 program writes the value of an entry with `dictionary[key]` ([D5]).
 
-The iterator has the entries that the dictionary had when `makeIterator()` was called. An
-operation on the dictionary afterwards has no effect on what the iterator returns, as it has
-none on a copy of the dictionary ([V1]). The body of a loop can therefore modify the dictionary
-that the loop runs over:
+`readAndMoveNext` has the precondition that its cursor is valid ([I5] of SP #047): the cursor
+comes from `makeCursor()` of this dictionary, and no entry was added to the dictionary or
+removed from it since. `addIfNotExists`, `remove`, `clear`, writing a value for a key that has
+no entry, writing `none` for a key that has one ([D5]) and assigning another dictionary to the
+variable add or remove entries. Writing the value of an entry does not.
+
+The body of a loop over a dictionary therefore must not add an entry to that dictionary or
+remove one from it ([L9] of SP #047). It can write the value of an entry, and it can collect
+the keys of the entries that are to go and remove them after the loop:
 
 ```slang
+ArrayList<String> minors;
 for (entry in ages)
 {
     if (entry.value < 18)
-        ages.remove(entry.key);     // the loop visits every entry that `ages` had
+        minors.append(entry.key);   // `ages.remove(entry.key)` would be undefined behavior
 }
+for (name in minors)
+    ages.remove(name);
 ```
 
-The iterator shares the entries with the dictionary, as a copy of the dictionary does. Making
-it copies no key and no value ([C5]), it is a holder of every reference in the entries ([E1]),
-and an operation that modifies the dictionary while the iterator exists, as the `remove` above
-does, can take the additional time of [C2]. The iterator of a loop exists until the loop ends.
-The rules for where a container type can be used ([V6], [T1], [T3]) apply to the type of the
-iterator as well.
+A loop may hold a copy of its dictionary until the loop ends ([L9] of SP #047). The copy
+shares the entries with the dictionary ([C1]) and is a holder of every reference in them
+([E1]), so writing the value of an entry in the body can take the additional time of [C2].
 
 ### Errors in the program
 
 **[P1]** A program is in error when it performs an operation whose precondition is false
-([A4], [A6], [A7], [A8], [H2]), and when it does what [V5] rules out while a location is in
-use. This proposal does not guarantee what happens then.
+([A4], [A6], [A7], [A8], [A13], [D10], [H2]), and when it does what [V5] rules out while a
+location is in use. This proposal does not guarantee what happens then.
 
 **[P2]** An implementation *should* detect a false precondition of [A4], [A6], [A7] or [A8] in
 a program that is compiled for debugging, and *should* then end the program with a message
 that names the operation, rather than go on. It *should not* spend time on the
 checks in a program that is not compiled for debugging. *Should* and *should not* have the
 meaning that [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119.html) gives them: they are
-recommendations to an implementation, and not guarantees that a program can rely on.
+recommendations to an implementation, and not guarantees that a program can rely on. The
+recommendation does not include the precondition of `readAndMoveNext` ([A13], [D10]): to
+detect a cursor that is not valid, a container would have to keep a record of its
+modifications in every program.
 
 **[P3]** A lent list that is not empty when `body` returns ([A12]) is not among the errors of
 [P1]: the program ends with an error message, whether or not it is compiled for debugging,

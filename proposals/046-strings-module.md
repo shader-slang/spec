@@ -297,11 +297,12 @@ of a string literal are the UTF-8 encoding of the characters that the literal de
 operation of this proposal requires that the bytes of a string are valid UTF-8, and none
 changes a byte in order to make them so.
 
-**[V3] A string is not a constant.** It is an error to declare a `static const` variable
-whose type is `String` or `StringBuilder`, or contains one of them, as a struct with a field of
-the type `String` does. The rule is the one that [V6] of SP #045 states for a container, and it
-holds for the same reason: the bytes of a string are created when the program runs, also when
-the string is made from a string literal. A string literal can be written wherever a string is
+**[V3] A string is not a constant.** In a program that is compiled for one of the targets of
+[T1], it is an error to declare a `static const` variable whose type is `String` or
+`StringBuilder`, or contains one of them, as a struct with a field of the type `String` does.
+The rule is the one that [V6] of SP #045 states for a container, and it holds for the same
+reason: on these targets the bytes of a string are created when the program runs, also when the
+string is made from a string literal. A string literal can be written wherever a string is
 needed, and a `static` variable that is not `const` can hold a string:
 
 ```slang
@@ -784,8 +785,8 @@ its contents. The declarations of this proposal are available on the targets on 
 containers of SP #045 are, which are the CPU host targets. It is an error to use one of them
 in code that is compiled for another target.
 
-**[T2]** Apart from [V3], the proposal does not change how the type `String` and string
-literals can be used in code that is compiled for another target.
+**[T2]** The proposal does not change how the type `String` and string literals can be used
+in code that is compiled for another target.
 
 ### What this proposal leaves out
 

@@ -136,8 +136,9 @@ What a programmer needs to know:
   `readAndMoveNext` that returns the element at a cursor and moves the cursor to the next
   element, or returns `none` when no element is left.
 - **Arrays are sequences**, and so are `ArrayList` and `Dictionary` of SP #045.
-- **The body of a loop must not add an element to the sequence that the loop visits, or remove
-  one from it.** The behavior of a program that does is undefined.
+- **A loop reads its sequence until the loop ends, and nothing may write to the sequence
+  meanwhile.** The body must not assign to the sequence or to one of its elements, and it must
+  not add an element or remove one. The behavior of a program that does is undefined.
 
 Detailed Explanation
 --------------------
@@ -172,15 +173,40 @@ that element and moves `cursor` to the element after it, or past the last elemen
 none. When `cursor` is past the last element, the method returns `none` and leaves `cursor`
 there.
 
-**[I5] Validity.** A cursor is *valid* for the sequence whose `makeCursor()` returned it, until
-an element is added to that sequence or removed from it. The behavior of `readAndMoveNext` is
-undefined when its cursor is not valid for the sequence that the method is called on. An
-assignment to an element of the sequence leaves a cursor valid. Assigning a value to a sequence
-as a whole removes its elements and adds those of the value; for a type with a fixed number of
-elements, such as an array, it assigns to each element instead.
+**[I5] Validity.** A cursor is *valid for* a value of the sequence type, and not for a variable
+that holds one. Neither method of the interface is `[mutating]`, so the value of the sequence
+is all that they depend on.
 
-**[I6]** A type that conforms can state more than [I5] does about its cursors, and a program
-that depends on that is a program for that type.
+- `makeCursor()` returns a cursor that is valid for the value that the method is called on.
+- `readAndMoveNext` leaves its cursor valid for the value that the method is called on.
+- A copy of a sequence is the same value as the sequence, until one of the two is written to.
+  A cursor that is valid for the one is valid for the other.
+
+The interface makes a cursor valid for nothing else. A cursor is not valid for a sequence that
+is not a copy of the value that `makeCursor()` was called on, also when the elements of the two
+are equal. It is not valid for what a variable holds after a write to that variable either: an
+assignment to the variable or to one of its elements and an operation that adds or removes an
+element are writes, and it makes no difference whether the elements after the write are equal
+to those before.
+
+```slang
+void example<S : IEnumerable<int>>(S a, S b)
+{
+    var cursor = a.makeCursor();
+    let copy = a;
+    let first = copy.readAndMoveNext(cursor);   // `copy` has the value of `a`
+    let second = b.readAndMoveNext(cursor);     // in error, also when `b` has the elements of `a`
+}
+```
+
+`readAndMoveNext` has the precondition that `cursor` is valid for the value that the method is
+called on. A program that calls the method with another cursor is in error. Whether such a call
+ends the program or has undefined behavior is up to the implementation; ending the program is
+preferred, and an implementation *should* end it where it detects the error.
+
+**[I6]** A type that conforms can make its cursors valid for more values than [I5] does, for
+example for every sequence with equal elements. A program that depends on that is a program for
+that type.
 
 ### The loop
 
@@ -209,6 +235,13 @@ could assign to would read as a way to change the element.
 type `T`. The loop evaluates the sequence expression once, before the first iteration, and calls
 `makeCursor()` on the sequence once. It keeps the cursor in a variable that the program cannot
 name, and that variable goes out of scope when the loop ends.
+
+A type can conform to `IEnumerable<T>` for more than one type `T`. The methods that the loop
+calls are the ones that the calls `sequence.makeCursor()` and `sequence.readAndMoveNext(cursor)`
+of [L8] resolve to, and `T` is the element type of that `readAndMoveNext`. When one of the two
+calls is ambiguous, the loop is ill-formed, and the compiler reports an error. The calls are
+ambiguous for a sequence whose type is a generic parameter `S` with the two constraints
+`S : IEnumerable<int>` and `S : IEnumerable<float>`.
 
 **[L5] Iterations.** The loop then repeats the following. It calls `readAndMoveNext` on the
 sequence with the cursor. When the result is `none`, the loop ends, and the statement after the
@@ -245,16 +278,21 @@ for (var cursor = sequence.makeCursor();;)
 }
 ```
 
-**[L9] Modifications during the loop.** It is unspecified whether the loop reads the elements
-from the place that the sequence expression names, or from a copy of the sequence that it makes
-before the first iteration. A program must not depend on either:
+**[L9] Access to the sequence.** When the sequence expression denotes an abstract storage
+location, such as a variable, a field or an element of a buffer, the loop performs a read
+access to that location. The access begins when the loop evaluates the sequence expression
+([L4]) and ends when the loop ends.
 
-- The body must not add an element to the sequence that the loop visits or remove one from it,
-  directly or through a function that it calls. The behavior of a program that does is
-  undefined ([I5]).
-- When the body assigns to an element that the loop has not visited yet, it is unspecified
-  whether the loop visits the old value of that element or the new one. An assignment to an
-  element that the loop has visited does not affect the loop.
+An access that writes to that location, to a location that it contains or to one that contains
+it conflicts with the read access of the loop when the two overlap in time. An assignment to
+the sequence or to one of its elements, an operation that adds an element or removes one, and
+passing the sequence or one of its elements as the argument of an `out` or `inout` parameter
+are such accesses, whether the body performs them or a function that the body calls. The
+behavior of a program in which an access conflicts with the read access of a loop is undefined.
+
+The body can read the sequence, and it can write to a copy of it. Whether the loop reads the
+elements from the storage location or from a copy of the sequence that it makes before the
+first iteration cannot be observed, and an implementation is free to do either.
 
 **[L10]** Whether a `for`-`in` loop accepts a sequence expression whose type does not conform to
 `IEnumerable<T>` but has the methods `makeCursor` and `readAndMoveNext` is unspecified. A
@@ -265,14 +303,13 @@ program must not rely on either answer.
 **[A1]** An array type `T[N]` conforms to `IEnumerable<T>`. A traversal visits the elements in
 the order of their indices, `N` of them.
 
-**[A2]** An array has a fixed number of elements, so a cursor of an array stays valid ([I5]).
-`readAndMoveNext` returns the value that the element has at the time of the call. For a loop,
-[L9] applies:
+**[A2]** An array states nothing about its cursors beyond [I5], and [L9] applies to a loop over
+an array:
 
 ```slang
 int values[3] = { 1, 2, 3 };
 for (value in values)
-    values[2] = 30;     // the third iteration gets 3 or 30
+    values[2] = 30;     // undefined behavior: a write to `values` during the loop
 ```
 
 **[A3]** The cursor type of an array is unspecified. A program refers to it as the associated
@@ -295,7 +332,13 @@ Each item below is left out to keep this proposal small. Later proposals can add
 - Operations on sequences, such as `map`, `filter`, counting the elements or collecting them
   into a container.
 - An interface for a sequence that can be visited backwards or from an index.
-- A check, at compile time or at run time, that a sequence is not modified during a loop.
+- A check, at compile time or at run time, that a sequence is not written to during a loop.
+- A cursor type that cannot be copied. The loop makes one cursor and passes it to
+  `readAndMoveNext`, and it never copies the cursor, so the loop does not stand in the way of
+  such a type.
+- A way to declare that a type parameter of an interface is determined by the type that
+  conforms, as an associated type is. With it, `IEnumerable<T>` could say that a type conforms
+  for one element type only.
 - The derivative of a `for`-`in` loop under automatic differentiation.
 
 Alternatives Considered
@@ -324,11 +367,39 @@ The copy came with a property that this proposal gives up: a loop over an iterat
 its sequence visits the elements that the sequence had when the loop began, so the body could
 modify the sequence, and the first draft promised that. The promise is what requires the copy.
 With a cursor the sequence keeps its elements and the loop keeps a position, and the price is
-the rule that the sequence must not gain or lose an element meanwhile ([I5], [L9]). C++ has the
-same rule for its containers, and Rust enforces it at compile time.
+the rule that nothing writes to the sequence meanwhile ([I5], [L9]). Swift has the same rule
+for the indices of a collection, C++ for the iterators of its containers, and Rust enforces it
+at compile time.
 
 A cursor is also less than an iterator in one respect: it cannot be passed on without its
 sequence. A function that goes on with a traversal takes the sequence and the cursor.
+
+**The operations in an interface of the cursor**, as in `associatedtype Cursor : ICursor<T>`
+with a `next()` of the cursor. A cursor that produces the elements without its sequence is the
+iterator of the previous alternative, and it has to hold the sequence. A cursor interface whose
+methods take the sequence as a parameter would have to name the sequence type, and the sequence
+interface names the cursor type: two interfaces that refer to each other, for what two methods
+of the sequence say.
+
+**Internal iteration.** The sequence could take the body of the loop as a function instead of
+handing out its elements:
+
+```slang
+interface IEnumerable<T>
+{
+    void forEach<F : IFunc<void, T>>(F body);
+}
+```
+
+The sequence then runs the loop, which is simple to implement for a tree or a table, and needs
+no cursor. But the body is a function, and not a part of the function that contains the loop.
+`break`, `continue` and a `return` from the enclosing function need a convention, such as a
+result that tells `forEach` to stop. The body reaches the variables of the enclosing function
+only by capturing them, and a lambda cannot assign to a variable that it captures (SP #025),
+so a loop that sums its elements could not be written this way. A traversal cannot stop and go
+on later, so two sequences cannot be visited in step. With a cursor the loop is ordinary
+control flow in the function that contains it, and `forEach` can be written on top of the
+cursor interface where it is wanted, which does not hold the other way around.
 
 **A cursor with separate operations**, such as `isAtEnd(cursor)`, `read(cursor)` and
 `moveNext(cursor)`, or the `MoveNext()` and `Current` of C#. Reading then has a precondition,
@@ -348,8 +419,10 @@ a function that sums integers. This proposal makes the element type a parameter 
 interface instead, as the core module already does for `IArray<T>`: `S : IEnumerable<int>`
 states the same requirement in one place, and the type of `readAndMoveNext` is `Optional<int>`
 without a step through an equality constraint on an associated type. The price is that a type
-could in principle conform to `IEnumerable<int>` and to `IEnumerable<float>`; one type `Cursor`
-and one method `readAndMoveNext` cannot serve both, so in practice a type has one element type.
+can conform to `IEnumerable<int>` and to `IEnumerable<float>` at once, for example with one
+`readAndMoveNext` whose result converts to the result type of both requirements. Generic code
+that asks for one of the two is unaffected, and a loop over a sequence for which the choice is
+ambiguous is an error ([L4]).
 
 **A keyword `foreach`.** C# has one. It would be a new reserved word, and programs that use the
 name would break. `for` with `in` needs no reserved word ([L1]).
@@ -364,20 +437,32 @@ can be added later without changing the meaning of the loops of this proposal.
 
 **`for (var x in sequence)` with a loop variable that the body can assign to.** The variable
 would still be a copy of the element, and `x = 0` in the body would change nothing in the
-sequence, which is not what the loop appears to say. The form is an error ([L3]), so that a
-later proposal can give it the meaning that a reader expects, a variable that refers to the
-element.
+sequence, which is not what the loop appears to say. The form is an error ([L3]). A loop whose
+body modifies the elements of its sequence is a different feature, and this proposal reserves
+no spelling for it. A later proposal would mark the loop variable the way a parameter is
+marked, as in `for (inout x in sequence)`, rather than with `var`, and would add the operations
+that a sequence needs for it.
 
 **An interface with a count and a subscript.** This is what `IArray<T>` is, and generic code
 for arrays keeps using it. It does not describe a sequence without cheap numbering, which is
 the reason for this proposal.
 
-**Detecting a modification during a loop**, as C#, Java and Python do. A container would keep a
-count of its modifications, a cursor would keep a copy of it, and every step would compare the
-two and report a difference. That is a field in every container and every cursor, a test in
-every step, and a way to report the failure that a GPU target does not have. This proposal
-leaves the behavior undefined ([L9]); an implementation is free to detect the case, in a debug
-build for example.
+**Detecting a write during a loop**, as C#, Java and Python do. A container would keep a count
+of its modifications, a cursor would keep a copy of it, and every step would compare the two
+and report a difference. That is a field in every container and every cursor, a test in every
+step, and a way to report the failure that a GPU target does not have. This proposal makes the
+write an error of the program without requiring that it is detected ([I5], [L9]); an
+implementation is free to detect it, in a debug build for example.
+
+**A cursor that is valid for every sequence with equal elements.** A sequence is a value, and
+a rule in terms of values alone would let a cursor go on after a write that restores the
+elements, or with another sequence whose elements are equal. A cursor would then have to be a
+count of the elements that it has passed. That is what the cursor of an array is, but a hash
+table that leaves gaps where entries were removed would have to search for the entry with that
+count, or record enough to notice that its gaps have moved. [I5] therefore promises a cursor
+for a value and its copies only, and [I6] lets a type promise more. Swift likewise ties an
+index to the collection that it comes from, and lets a mutation of the collection invalidate
+it.
 
 **The loop in every language version.** The loop is new syntax, and a module states the language
 that it is written in with its language version (SP #012). Slang 202c is the version that the

@@ -192,10 +192,11 @@ What a programmer needs to know:
   the order in which they were added, and `entry.key` and `entry.value` are the key and the
   value of an entry. The entries have no numbers: a program reaches an entry by its key or
   with a loop.
-- **A loop must not add to its container or remove from it.** The body of a loop over a
-  container can write an element of the list, or the value of an entry of the dictionary.
-  It must not add an element or an entry to that container or remove one: the behavior of a
-  program that does is undefined (SP #047).
+- **A loop must not write to its container.** A loop over a container reads the container
+  until the loop ends. The body must not write an element of the list or the value of an entry
+  of the dictionary meanwhile, and it must not add an element or an entry or remove one: the
+  behavior of a program that does is undefined (SP #047). The body can write to another
+  container.
 - **Containers exist where classes do**: on host targets, and not in shader code.
 
 Detailed Explanation
@@ -487,14 +488,14 @@ written for sequences accepts a list. `list.makeCursor()` returns a cursor at th
 the index zero, and `list.readAndMoveNext(cursor)` returns the elements one after the other and
 then `none`. The type `ArrayList<T>.Cursor` is unspecified.
 
-`readAndMoveNext` has the precondition that its cursor is valid ([I5] of SP #047): the cursor
-comes from `makeCursor()` of this list, and no element was added to the list or removed from it
-since. `append`, `insert`, `removeLast`, `removeAt`, `clear`, lending the elements ([A12]) and
-assigning another list to the variable add or remove elements. Writing an element ([A4]) does
-not.
+`readAndMoveNext` has the precondition that its cursor is valid for the list ([I5] of SP #047):
+the cursor comes from `makeCursor()` of this list or of a copy of it, and the list has not been
+written to since. Every `[mutating]` operation of a list is a write, and so are a write of an
+element ([A4], [V5]), lending the elements ([A12]) and an assignment to the variable. A list
+states nothing about its cursors beyond that.
 
-The body of a loop over a list therefore must not add an element to that list or remove one
-from it ([L9] of SP #047). It can add to another list:
+The body of a loop over a list must not write to that list ([L9] of SP #047). It can write to
+another list:
 
 ```slang
 ArrayList<float> flipped;
@@ -504,10 +505,6 @@ for (sample in samples)
         flipped.append(-sample);    // `samples.append(-sample)` would be undefined behavior
 }
 ```
-
-A loop may hold a copy of its list until the loop ends ([L9] of SP #047). The copy shares the
-elements with the list ([C1]) and is a holder of every reference in them ([E1]), so writing
-an element of the list in the body can take the additional time of [C2].
 
 ### `IHashable`
 
@@ -696,15 +693,15 @@ The type `Dictionary<K, V>.Cursor` is unspecified.
 What a loop visits is a copy of the entry ([V4]). The key of an entry is never written, and a
 program writes the value of an entry with `dictionary[key]` ([D5]).
 
-`readAndMoveNext` has the precondition that its cursor is valid ([I5] of SP #047): the cursor
-comes from `makeCursor()` of this dictionary, and no entry was added to the dictionary or
-removed from it since. `addIfNotExists`, `remove`, `clear`, writing a value for a key that has
-no entry, writing `none` for a key that has one ([D5]) and assigning another dictionary to the
-variable add or remove entries. Writing the value of an entry does not.
+`readAndMoveNext` has the precondition that its cursor is valid for the dictionary ([I5] of
+SP #047): the cursor comes from `makeCursor()` of this dictionary or of a copy of it, and the
+dictionary has not been written to since. Every `[mutating]` operation of a dictionary is a
+write, and so are a write through `dictionary[key]` ([D5]), whether or not the key has an
+entry, and an assignment to the variable. A dictionary states nothing about its cursors beyond
+that.
 
-The body of a loop over a dictionary therefore must not add an entry to that dictionary or
-remove one from it ([L9] of SP #047). It can write the value of an entry, and it can collect
-the keys of the entries that are to go and remove them after the loop:
+The body of a loop over a dictionary must not write to that dictionary ([L9] of SP #047). It
+can collect what is to change and write it after the loop:
 
 ```slang
 ArrayList<String> minors;
@@ -716,10 +713,6 @@ for (entry in ages)
 for (name in minors)
     ages.remove(name);
 ```
-
-A loop may hold a copy of its dictionary until the loop ends ([L9] of SP #047). The copy
-shares the entries with the dictionary ([C1]) and is a holder of every reference in them
-([E1]), so writing the value of an entry in the body can take the additional time of [C2].
 
 ### Errors in the program
 

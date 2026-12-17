@@ -182,12 +182,14 @@ is all that they depend on.
 - A copy of a sequence is the same value as the sequence, until one of the two is written to.
   A cursor that is valid for the one is valid for the other.
 
-The interface makes a cursor valid for nothing else. A cursor is not valid for a sequence that
-is not a copy of the value that `makeCursor()` was called on, also when the elements of the two
-are equal. It is not valid for what a variable holds after a write to that variable either: an
-assignment to the variable or to one of its elements and an operation that adds or removes an
-element are writes, and it makes no difference whether the elements after the write are equal
-to those before.
+The interface makes a cursor valid for nothing else. In particular, it does not make a cursor
+valid for every sequence whose elements are equal to those of that value. A type can arrange
+equal elements in more than one way, as a hash table does, and its cursors can depend on the
+arrangement. A copy has the arrangement of its original. A sequence that a program builds
+separately need not have it, and neither need a variable after a write to it: an assignment to
+the variable or to one of its elements and an operation that adds or removes an element are
+writes, and it makes no difference whether a write leaves the elements as they were or a later
+write restores them.
 
 ```slang
 void example<S : IEnumerable<int>>(S a, S b)

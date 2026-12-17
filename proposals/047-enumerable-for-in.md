@@ -179,10 +179,10 @@ for-in-statement:
 ```
 
 **[L1] Syntax.** A statement that begins with `for (`, an identifier and `in` is a `for`-`in`
-loop, unless the token after `in` is `=`. The identifier is the *loop variable*, the expression
-is the *sequence expression*, and the statement is the *body*. `in` keeps its other uses: it is
-not a reserved word, and `for (int in = 0; in < n; in++)` is an ordinary `for` loop that
-declares a variable named `in`.
+loop, unless the token after `in` is `=`, `;` or `,`. The identifier is the *loop variable*, the
+expression is the *sequence expression*, and the statement is the *body*. `in` keeps its other
+uses: it is not a reserved word, and `for (int in = 0; in < n; in++)`, `for (int in; ...)` and
+`for (int in, step = 1; ...)` are ordinary `for` loops that declare a variable named `in`.
 
 **[L2] The sequence.** The type of the sequence expression conforms to `IEnumerable<T>` for some
 type `T`. The loop evaluates the sequence expression once and calls `makeIterator()` on the

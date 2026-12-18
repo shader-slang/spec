@@ -5,7 +5,8 @@ This proposal adds the type `StringLiteral` to the core module. A value of the t
 *string constant*: a text that is known when the program is compiled. `getStringHash` takes a
 string constant, a string constant can be a `static const` variable, a parameter and a default
 argument, and it converts to `String` and to `NativeString`. The type is available in every
-language version and for every target.
+language version and for every target. From Slang 202c on, a string literal whose context
+asks for no other type is a string constant.
 
 With it, `String` becomes a type of code that runs on the host, where a string is a value that
 the program computes (SP #046). Code that is compiled for another target has only ever used
@@ -98,7 +99,8 @@ format of `printf` and of `debugPrintfEXT`.
 
 This proposal follows Swift: a second type stands for the text that is known when the program
 is compiled, a string literal is of that type where its context asks for it, and no string that
-a program computes converts to it.
+a program computes converts to it. It differs from Swift for a literal whose context asks for
+no type: such a literal is a `String` in Swift, and a `StringLiteral` in Slang 202c ([C1]).
 
 Proposed Approach
 -----------------
@@ -147,6 +149,14 @@ String makeTitle(String userName)
 }
 ```
 
+In a module of Slang 202c, a literal is a string constant until the program asks for a string:
+
+```slang
+let separator = " - ";          // a string constant
+String title = "viewer";        // a string: the variable names the type
+title += separator;             // the constant converts to a string
+```
+
 What a programmer needs to know:
 
 - **A string constant is a text that the compiler knows.** It comes from a string literal,
@@ -156,9 +166,13 @@ What a programmer needs to know:
   is compiled, on every target. `String` is a text that the program computes, on host targets.
   `NativeString` is the pointer to bytes that native code expects.
 - **A string literal is of the type that its context asks for.** Where the context asks for
-  none, it is a `String`, as today.
+  none, as in `let name = "sky";`, it is a `StringLiteral` from Slang 202c on, and a `String`
+  in earlier language versions.
 - **A string constant converts to `String` and to `NativeString`.** A string that the program
   computes does not convert to a string constant.
+- **Host code names the type `String` where it wants a string.** `String name = "sky";`
+  declares a string that the program can modify. `var name = "sky";` declares a string
+  constant in a module of Slang 202c.
 - **A constant text is a `static const StringLiteral`**, in host code and in shader code.
 - **Shader code uses `StringLiteral`.** Shader code that declares its string constants as
   `String` keeps working in the language versions before Slang 202c, gets a warning in
@@ -227,7 +241,9 @@ text is in error, and the compiler reports the error.
    The call has to name the function or the method that is called, which includes a generic
    function and a method of an interface to which a generic parameter conforms. A call that
    selects a method when the program runs, through a value of an interface type, is not such a
-   call. The function must not call itself, directly or through other functions.
+   call. The function must not call itself, directly or through other functions. `this` in a
+   method that is not `[mutating]` is such a parameter, and its argument is the value that
+   the method is called on.
 5. A call of a function that has a single `return` statement, when the expression of that
    statement is an expression of this list for that call.
 
@@ -263,9 +279,33 @@ integer that `getStringHash` returns for a string literal today.
 `StringLiteral`, `String` and `NativeString` its context asks for: the type of the variable
 that it initializes, of the parameter whose argument it is, or of the result that it is
 returned as. This is the rule that the language has today for `String` and `NativeString`.
+
 Where the context asks for none of the three, as in `let name = "sky";` or for an argument of
-a parameter whose type is a generic parameter, the literal has the type `String`, as it has
-today.
+a parameter whose type is a generic parameter, the language version of the module that
+contains the literal decides:
+
+| Language version | The type of the literal |
+| --- | --- |
+| before Slang 202c | `String`, as today |
+| Slang 202c and later | `StringLiteral` |
+
+The rule is the same in host code and in shader code. In a module of Slang 202c, a variable
+that is declared without a type and with a literal as its initial value is a string constant.
+A generic function that is called with a literal is specialized for `StringLiteral`, which
+then has to meet the constraints of the generic parameter ([G4]). When a call infers one type
+argument from a literal and from a value of the type `String`, as `name == "sky"` does for an
+operator that compares two values of one type, the type argument is `String` and the literal
+converts to it ([C2]). Host code that wants a string names the type:
+
+```slang
+// A module of Slang 202c, compiled for the host.
+var name = "sky";               // a string constant
+name = readName();              // error: a `String` is not a string constant ([C4])
+
+String title = "sky";           // a string
+title = readName();             // replaces the string
+var label = String("sky");      // a string as well
+```
 
 **[C2] `StringLiteral` to `String`.** A string constant converts implicitly to `String`. In
 host code the result is a string whose bytes are the text of the constant, and [C5] of
@@ -284,7 +324,8 @@ the program is compiled. There is no conversion from `NativeString` to `StringLi
 
 **[C5] Overloads.** When the overloads of a function differ in the string type of a
 parameter, and one of them has the type `StringLiteral`, a string literal as the argument
-selects that one.
+selects that one. In a module of Slang 202c this follows from [C1], and the rule makes it
+hold in the earlier language versions as well.
 
 ### Constants and default arguments
 
@@ -316,8 +357,11 @@ declaration decides whether the declaration is accepted:
 | Slang 202c | declares a string constant ([G1]), and is deprecated: the compiler reports a warning |
 | Slang 202d and later | is an error |
 
-A declaration whose type is inferred counts: `let name = "sky";` declares a variable of the
-type `String` ([C1]), and `let name : StringLiteral = "sky";` declares a string constant. A
+A declaration whose type is inferred counts when the inferred type is `String`. That is the
+case for `let name = "sky";` in a module of a language version before Slang 202c, where the
+declaration is accepted. In a module of Slang 202c and later, the same declaration declares a
+string constant ([C1]), and the rule does not apply to it. It applies to
+`let name = legacyName();` when the result of `legacyName` has the type `String`. A
 struct is not a type that has `String` as a part because of its fields: the rule applies to
 the declaration of the field. The rule applies only when the declaration is compiled for a
 target that is not a host target, so a module can declare functions for the host that use
@@ -348,10 +392,37 @@ constant that such a module declares converts to `StringLiteral` by [C4].
 nothing else. An expression of the type `String`, a type argument `String` and an extension
 of `String` in shader code have the meaning that [G1] gives them, in every language version.
 
+[G1] says what a value of the type `String` is in shader code. It does not make the two names
+interchangeable: the compiler checks a module without knowing the targets that the module is
+compiled for later, so `String` and `StringLiteral` are two types for overload resolution,
+for the inference of type arguments and for conformances. An extension that makes `String`
+conform to an interface does not make `StringLiteral` conform to it. A module that passes
+string constants to generic code extends `StringLiteral`:
+
+```slang
+interface IPrintable { int getTag(); }
+
+extension String : IPrintable           // for callers that pass a `String`
+{
+    int getTag() { return getStringHash(this); }
+}
+
+extension StringLiteral : IPrintable    // for callers that pass a string constant
+{
+    int getTag() { return getStringHash(this); }
+}
+
+int tagOf<T : IPrintable>(T value) { return value.getTag(); }
+
+// In a module of Slang 202c:
+let a = tagOf("depth");                 // `T` is `StringLiteral` ([C1])
+let b = tagOf<String>("depth");         // `T` is `String`: the literal has a context
+```
+
 **[G5] What a string constant cannot do.** The operations that need the bytes of a string
-when the program runs are not available in shader code, as today: the length of a string, the
-conversion from `NativeString` to `String`, and the declarations of SP #046 ([T1] of that
-proposal).
+when the program runs are not available in shader code, as today: the length of a string,
+which SP #046 replaces by `bytes.count`, the conversion from `NativeString` to `String`, and
+the declarations of SP #046 ([T1] of that proposal).
 
 **[G6] What this proposal does not change.** `NativeString` can be used in shader code as
 today, as the type of the format of `printf`. An attribute is not code that is compiled for a
@@ -395,15 +466,21 @@ mark a string constant. A modifier of a parameter does not carry over to a resul
 variable, to a field or to a type argument, and `String` would keep its two meanings wherever
 the modifier cannot be written.
 
-**`StringLiteral` as the type of every string literal.** A literal could have the type
-`StringLiteral` also where its context asks for no type, from Slang 202c on. Shader code would
-then never see the type `String`, and [G1] could end with Slang 202d. The price is paid in
-host code: after `var name = "sky";` the variable would be a string constant, without the
-operations of a string and without the possibility to assign a string to it, and a program
-would have to write the type wherever it wants a string. Host code declares variables for
-texts far more often than shader code declares string constants without a type, so the
-literal stays a `String` ([C1]), which is also what Swift does. In shader code of Slang 202d,
-`let name = "sky";` is an error whose message can name `StringLiteral`.
+**`String` as the type of a literal without a context.** A literal could keep the type
+`String` where its context asks for no type, in every language version, which is what Swift
+does. After `var name = "sky";` in host code the variable would then be a string, which is
+what a program that goes on to modify `name` wants. The price is paid in shader code and in
+code that is written for both kinds of target. In shader code of Slang 202d,
+`let name = "sky";` would be an error ([G2]) although nothing in it names `String`, and a
+generic function that is called with a literal would be specialized for `String`, the type
+that shader code is meant to leave behind. With [C1], a literal by itself never brings the
+type `String` into a program: a text that is written in the program stays a constant, which
+costs nothing when the program runs, until the program names the type `String`, and that is
+where a string is made ([C2]). The cost is that host code of Slang 202c writes
+`String name = "sky";` where it wrote `var name = "sky";`, and that generic code which takes
+literals needs a conformance of `StringLiteral` ([G4]). The compiler reports where a program
+has to change: an operation of a string on a string constant, an assignment of a string to
+one, and a constraint that `StringLiteral` does not meet are errors.
 
 **`NativeString` as the string type of shader code.** The format of `printf` has this type
 already. A `NativeString` is a pointer to bytes, which host code receives from native code

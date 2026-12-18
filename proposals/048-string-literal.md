@@ -214,10 +214,11 @@ name it, and it can be used in code that is compiled for every target.
 **[K1]** The text of a string constant is fixed when the program is compiled. No operation
 makes a string constant from a value that the program has only when it runs.
 
-**[K2] Reading the text.** `getStringHash`, the conversion to `String` in host code ([C2]) and
-the conversion to `NativeString` ([C3]) *read* the text of their operand. The compiler has to
-know the text at every read. A program with a read at which the compiler does not know the
-text is in error, and the compiler reports the error.
+**[K2] Reading the text.** `getStringHash`, the conversion to `String` in host code ([C2]),
+the conversion to `NativeString` ([C3]) and the conversion from `String` in host code ([C4])
+*read* the text of their operand. The compiler has to know the text at every read. A program
+with a read at which the compiler does not know the text is in error, and the compiler
+reports the error.
 
 **[K3] What the compiler knows.** The compiler knows the text of an expression of the type
 `StringLiteral` when the expression is one of the following:
@@ -319,13 +320,36 @@ the program runs, and the program must not write through it.
 
 **[C4] `String` to `StringLiteral`.** In shader code a value of the type `String` is a string
 constant ([G1]), and it converts implicitly to `StringLiteral`. The conversion does nothing.
-In host code the conversion is an error: the text of a string of the host is not known when
-the program is compiled. There is no conversion from `NativeString` to `StringLiteral`.
+
+In host code the conversion reads the text of its operand ([K2]), and a string of the host is
+a string that the program computes. The compiler knows the text of an expression of the type
+`String` only where [C1] has made a string literal a `String`: for the literal itself, and for
+the name of a local variable that is declared with such a literal as its initial value and
+that is not assigned afterwards. This keeps the code below valid in a module of a language
+version before Slang 202c. The conversion of every other `String` is an error in host code,
+which includes a parameter and the result of a function:
+
+```slang
+// A module of a language version before Slang 202c, compiled for the host.
+let name = "sky";                   // a `String` ([C1])
+let tag = getStringHash(name);      // converts `name`, whose text is known
+
+int tagOf(String text)
+{
+    return getStringHash(text);     // error: `text` is a string of the program
+}
+```
+
+There is no conversion from `NativeString` to `StringLiteral`.
 
 **[C5] Overloads.** When the overloads of a function differ in the string type of a
-parameter, and one of them has the type `StringLiteral`, a string literal as the argument
-selects that one. In a module of Slang 202c this follows from [C1], and the rule makes it
-hold in the earlier language versions as well.
+parameter, a string literal as the argument selects the overload whose parameter has the type
+that [C1] gives a literal without a context: `StringLiteral` in a module of Slang 202c, and
+`String` in a module of an earlier language version. Adding an overload that takes a
+`StringLiteral` to a function that takes a `String` therefore does not change the overload
+that the calls in existing modules select. A generic parameter takes the literal with the
+same type: in a module of Slang 202c, `f("sky")` selects `f<T>(T)` over `f(String)`, and `T`
+is `StringLiteral`.
 
 ### Constants and default arguments
 

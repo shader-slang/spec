@@ -3,11 +3,12 @@ SP #046: The `strings` module
 
 This proposal adds a standard module, `strings`, with what code that runs on the host needs to
 work with text. The module gives `String` the operations of a text type: two strings can be
-compared and concatenated, and a string can be searched, taken apart and modified. The module
-adds `StringBuilder` for text that is put together piece by piece, the interface `IFormattable`
-with `toString()` and the function `format` to turn values into text, and the interface
-`IParsable` with `parse` to turn text into values. The proposal also says how a string is passed
-to native code and received from it.
+compared and concatenated, and a string can be searched, taken apart and modified. A program
+reads the contents of a string through two views, `bytes` and `codePoints`, so that it says in
+which unit it counts. The module adds `StringBuilder` for text that is put together piece by
+piece, the interface `IFormattable` with `toString()` and the function `format` to turn values
+into text, and the interface `IParsable` with `parse` to turn text into values. The proposal
+also says how a string is passed to native code and received from it.
 
 A string is a *value*, like a container of SP #045: a copy of a string has its own bytes, and a
 function cannot modify a string of its caller unless the caller passes it as `inout` or `out`.
@@ -61,8 +62,9 @@ Related Work
 
 **Swift** has `String` as a struct with value semantics, whose storage is copied on write as
 that of `Array` is. Its elements are `Character`s, which are grapheme clusters of Unicode. The
-position of a character is therefore a `String.Index` and not an integer, and the bytes are
-reached through the `utf8` view. A type gives its values a text by conforming to
+position of a character is therefore a `String.Index` and not an integer. The bytes are
+reached through the `utf8` view and the code points through the `unicodeScalars` view, and
+neither view can be indexed by an integer. A type gives its values a text by conforming to
 `CustomStringConvertible`, whose `description` returns a `String`. `Int("42")` is an
 initializer that returns an optional. `withCString` lends a pointer to the bytes of a string,
 with a terminating zero, for the time of a closure.
@@ -75,7 +77,8 @@ convert between values and text.
 
 **Rust** has `String` as a value that owns bytes which are guaranteed to be valid UTF-8. A
 string is moved by an assignment, a copy is an explicit `clone()`, and `&str` lends a part of
-one. A type gives its values a text by implementing `Display`, whose `fmt` writes into a
+one. `bytes()` and `chars()` are iterators over the bytes and over the code points. A type
+gives its values a text by implementing `Display`, whose `fmt` writes into a
 formatter, and `to_string()` is defined for every such type. `format!("{} of {:.2}", i, x)`
 checks its pattern against its arguments when the program is compiled. `"42".parse::<i32>()`
 uses the trait `FromStr` and returns a `Result`. A Rust string has no terminating zero, so a
@@ -90,11 +93,14 @@ to generic code through static interface methods. Passing a string to native cod
 which copies and converts it.
 
 **Go** has `string` as an immutable sequence of bytes that is UTF-8 by convention and is not
-checked: `len` counts bytes, and indexing yields a byte. `strings.Builder` builds a string, and
-the packages `strings`, `strconv` and `fmt` hold the operations.
+checked: `len` counts bytes, and indexing yields a byte. A `for` loop with `range` over a string
+yields code points, and U+FFFD for bytes that are not valid UTF-8. `strings.Builder` builds a
+string, and the packages `strings`, `strconv` and `fmt` hold the operations.
 
-This proposal follows Swift in making a string a value whose copy is deferred, and Go in making
-it a sequence of bytes that is UTF-8 by convention. The names `StringBuilder`, `IFormattable`
+This proposal follows Swift in making a string a value whose copy is deferred, and in giving a
+string views of its bytes and of its code points and no subscript or length of its own. It
+follows Go in making a string a sequence of bytes that is UTF-8 by convention, and in reading
+bytes that are not valid UTF-8 as U+FFFD. The names `StringBuilder`, `IFormattable`
 and `IParsable` are those of C#. The patterns of `format` are those of Rust and C++20, and
 `appendTo` writes into a builder as `fmt` of `Display` writes into a formatter.
 
@@ -126,6 +132,20 @@ void example()
     if (parts[1] == "albedo")
         name.insert(0, "srgb:");                // modifies `name` only: `path` is as it was
 
+    // Read the contents, as bytes or as code points.
+    let size = path.bytes.count;                // 25
+    let first = path.bytes[0];                  // the byte of 't'
+    int dots = 0;
+    for (b in path.bytes)
+    {
+        if (b == '.')
+            dots++;                             // 2 at the end
+    }
+    String word = "naïve";                      // six bytes: `ï` takes two
+    int letters = 0;
+    for (c in word.codePoints)
+        letters++;                              // 5 at the end
+
     // Numbers to text and back.
     let width = 1024;
     String size = width.toString() + "px";      // "1024px"
@@ -150,7 +170,7 @@ A string is a value:
 String a = "left";
 String b = a;           // `b` is a copy of `a`
 b.append("over");       // modifies `b` only: `a` is still "left"
-b[0] = 'L';             // `b` is "Leftover"
+b.appendByte('!');      // `b` is "leftover!"
 ```
 
 A type gives its values a text by writing one method:
@@ -195,15 +215,21 @@ void example(Ptr<void> window, String project, int frame)
 
 What a programmer needs to know:
 
-- **A string is a sequence of bytes.** `length` is the number of bytes, and `text[i]` is a
-  byte. The bytes of a string literal are the UTF-8 encoding of its characters, and the module
-  never looks at what the bytes above 127 mean. The operations that know about letters and
-  spaces, such as `toUpper` and `trim`, know those of ASCII.
+- **A string is a sequence of bytes.** The bytes of a string literal are the UTF-8 encoding of
+  its characters. The operations that know about letters and spaces, such as `toUpper` and
+  `trim`, know those of ASCII.
+- **A program reads the contents through a view, which names the unit.** `text.bytes` is the
+  bytes: `text.bytes.count` is their number, `text.bytes[i]` is one of them, and
+  `for (b in text.bytes)` reads them in order. `text.codePoints` is the code points that the
+  bytes encode in UTF-8, and `for (c in text.codePoints)` reads them in order. A string has no
+  `length` and no subscript of its own, and it is not itself a sequence that a loop reads.
+- **An index counts bytes.** The operations that take or return a position in a string, such
+  as `substring` and `indexOf`, count bytes, as `text.bytes[i]` does.
 - **A copy has its own bytes, and it is cheap.** Assigning a string, passing it to a function,
   returning it and storing it in a field all copy it, in constant time. A modification of a
   string is never visible through another variable.
-- **A string can be modified in place.** `text.append(x)`, `text += "!"`, `text.insert(0, x)`
-  and `text[0] = 'L'` modify the string in a variable.
+- **A string can be modified.** `text.append(x)`, `text += "!"`, `text.insert(0, x)` and
+  `text.removeRange(0, 2)` modify the string in a variable.
 - **A `StringBuilder` puts a long text together.** A string does not have to keep room to
   grow, so appending to a string many times can copy its bytes each time. A builder appends in
   constant time on average, and `toString()` gives the string at the end.
@@ -233,16 +259,22 @@ The rules below are numbered so that they can be referred to.
 ### Terms
 
 - A **string** is a value of the type `String`. It has **bytes**: a sequence of values of the
-  type `uint8_t`. The **length** of a string is the number of its bytes, and the **empty
+  type `uint8_t`. The **byte count** of a string is the number of its bytes, and the **empty
   string** has none.
 - A **builder** is a value of the type `StringBuilder`. It has bytes as a string has.
 - An **index** of a string is the number of a byte, counted from zero: it is at least zero and
-  less than the length. A **range** of a string is given by two numbers, `start` and `count`.
-  It is *valid* when `start` and `count` are at least zero and `start + count` is at most the
-  length, and it consists of the `count` bytes from the index `start` on.
-- A string `t` **occurs** in a string `s` at `i` when the range `i`, `t.length` of `s` is valid
-  and its bytes are the bytes of `t`. The empty string occurs in `s` at every number from zero
-  to `s.length`.
+  less than the byte count. A **range** of a string is given by two numbers, `start` and
+  `count`. It is *valid* when `start` and `count` are at least zero and `start + count` is at
+  most the byte count, and it consists of the `count` bytes from the index `start` on.
+- A string `t` **occurs** in a string `s` at `i` when the range that starts at `i` and has as
+  many bytes as `t` is a valid range of `s`, and its bytes are the bytes of `t`. The empty
+  string occurs in `s` at every number from zero to the byte count of `s`.
+- A **code point** is what the Unicode Standard calls a Unicode scalar value: an integer from
+  0 to 0x10FFFF that is not in the range from 0xD800 to 0xDFFF. The **UTF-8 encoding** of a
+  code point is the sequence of one to four bytes that the Unicode Standard defines for it.
+  **U+FFFD** is the code point 0xFFFD, which stands for text that could not be read.
+- A **view** of a string is a value of the type `String.Bytes` or `String.CodePoints` ([S2],
+  [S3]).
 - The **ASCII whitespace** bytes are 32 (space) and 9 to 13 (tab, line feed, vertical tab, form
   feed, carriage return). The **ASCII letters** are the bytes 65 to 90 (`A` to `Z`) and 97 to
   122 (`a` to `z`).
@@ -250,8 +282,8 @@ The rules below are numbered so that they can be referred to.
   one that was there. It **modifies** one when it reads the value and writes a part of it, or a
   value that is computed from it. These are the terms of SP #045.
 - An operation **modifies a string** when it writes or modifies a part of its bytes and keeps
-  the rest. These are the operations that this proposal declares `[mutating]`, the `set`
-  accessor of the subscript, and `+=`. A builder is modified by its `[mutating]` operations. An
+  the rest. These are the operations that this proposal declares `[mutating]`, and `+=`. A
+  builder is modified by its `[mutating]` operations. An
   assignment to a variable of the type `String` writes the variable and modifies no string.
 - **Precondition**, **postcondition** and **share** have the meaning that SP #045 gives them.
 - The **text of a value** whose type conforms to `IFormattable` is the sequence of bytes that
@@ -265,10 +297,11 @@ compiler, and a program imports it with `import slang.strings;`.
 **[M2]** Every declaration of this proposal is a `public` declaration of that module, except
 for what [M3] says about the core module. `split` and `join` use `ArrayList` of the module
 `collections` (SP #045). A program that names that type imports `slang.collections` as well.
+The views of a string conform to `IEnumerable` of SP #047.
 
-**[M3] The core module.** `String`, string literals, `length`, `getLength()` and the two
-conversions between `String` and `NativeString` stay in the core module, and [N1] to [N3] say
-what the conversions do. The proposal changes the core module in two places:
+**[M3] The core module.** `String`, string literals and the two conversions between `String`
+and `NativeString` stay in the core module, and [N1] to [N3] say what the conversions do. The
+proposal changes the core module in three places:
 
 - `String` gets an initializer without parameters, and a variable of the type that is declared
   without an initial value is the empty string ([S1]). Reading such a variable is a use of an
@@ -277,6 +310,9 @@ what the conversions do. The proposal changes the core module in two places:
   `String(int64_t)`, `String(uint64_t)`, `String(float)` and `String(double)`, are removed. The
   initializer `String(value)` of this module replaces them ([F7]), so a program that uses one
   of them imports the module.
+- The members `length` and `getLength()` of `String` are removed. `text.bytes.count` of this
+  module is the number of bytes of a string ([S2]), so a program that reads the number
+  imports the module. `NativeString` keeps its `length`.
 
 A program that does not import the module is not affected in any other way.
 
@@ -295,7 +331,8 @@ is.
 **[V2] Bytes.** Every value of `uint8_t` can be a byte of a string, including zero. The bytes
 of a string literal are the UTF-8 encoding of the characters that the literal denotes. No
 operation of this proposal requires that the bytes of a string are valid UTF-8, and none
-changes a byte in order to make them so.
+changes a byte in order to make them so. `codePoints` reads the bytes as UTF-8, and [S3] says
+what it yields for bytes that are not.
 
 **[V3] A string is not a constant.** In a program that is compiled for one of the targets of
 [T1], it is an error to declare a `static const` variable whose type is `String` or
@@ -314,21 +351,23 @@ static String lastMessage = "";                 // a string that the program rep
 
 ### What operations cost
 
-**[C1]** Copying a string or a builder takes constant time, whatever its length.
+**[C1]** Copying a string or a builder takes constant time, whatever its byte count.
 
-**[C2]** Reading `length`, `isEmpty` and a byte of a string, and converting a string to a
-`NativeString` ([N3]), take constant time. The conversion does not copy the bytes.
+**[C2]** Reading `isEmpty`, `bytes` and `codePoints` of a string, reading `count` and a byte
+of `bytes`, and converting a string to a `NativeString` ([N3]) take constant time. Neither a
+view nor the conversion copies the bytes. Each step of a loop over `bytes` or over
+`codePoints` takes constant time, so such a loop takes time proportional to the byte count.
 
-**[C3]** An operation that modifies a string may take time proportional to the length of the
-string, whether or not the string shares its bytes with another: a string does not have to
+**[C3]** An operation that modifies a string may take time proportional to the byte count of
+the string, whether or not the string shares its bytes with another: a string does not have to
 keep room for more bytes than it has. A loop that appends to a string `n` times can therefore
 take time proportional to the square of `n`, and a program that puts a long text together uses
 a builder.
 
-**[C4]** `append`, `appendByte` and `appendFormat` of a builder take constant time for each
-byte that they append, on average over a sequence of calls, as `append` of a list does. A
-builder shares its bytes as a list shares its elements, and [C2] and [C3] of SP #045 hold for
-it.
+**[C4]** `append`, `appendByte`, `appendCodePoint` and `appendFormat` of a builder take
+constant time for each byte that they append, on average over a sequence of calls, as
+`append` of a list does. A builder shares its bytes as a list shares its elements, and [C2]
+and [C3] of SP #045 hold for it.
 
 **[C5]** The proposal does not say what the other operations cost, nor what it costs to
 evaluate a string literal: an implementation may copy the bytes of a literal each time the
@@ -342,7 +381,18 @@ literal is evaluated.
 extension String : IComparable
 {
     public property bool isEmpty { get; }
-    public __subscript(int index) -> uint8_t { get; set; }
+
+    public property Bytes bytes { get; }                                // [S2]
+    public struct Bytes : IEnumerable<uint8_t>
+    {
+        public property int count { get; }
+        public __subscript(int index) -> uint8_t { get; }
+    }
+
+    public property CodePoints codePoints { get; }                      // [S3]
+    public struct CodePoints : IEnumerable<uint>
+    {
+    }
 
     public String substring(int start, int count);
     public String substring(int start);
@@ -355,6 +405,7 @@ extension String : IComparable
 
     [mutating] public void append<T : IFormattable>(T value);
     [mutating] public void appendByte(uint8_t value);
+    [mutating] public void appendCodePoint(uint value);
     [mutating] public void insert(int index, String text);
     [mutating] public void removeRange(int start, int count);
     [mutating] public void clear();
@@ -383,48 +434,78 @@ public void operator+=(inout String left, String right);
 ```
 
 **[S1] The empty string.** `String()` and `""` are the empty string, and so is a variable of
-the type that is declared without an initial value. `isEmpty` returns whether the length is
-zero.
+the type that is declared without an initial value. `isEmpty` returns whether the string has
+no bytes.
 
-**[S2] Length.** `length` is the number of bytes of the string, as an `int`. `getLength()`
-returns the same number as an `int64_t`. Both are declared in the core module.
+**[S2] `bytes`.** `text.bytes` is a view of the bytes of the string, of the type
+`String.Bytes`. A view is a value: it has the bytes that the string had when the program read
+the property, and a modification of the string afterwards has no effect on it ([V1]).
 
-**[S3] Subscript.** `text[index]` has the precondition that `index` is an index of the string.
-The `get` accessor returns the byte at that index. The `set` accessor writes that byte and
-leaves the other bytes and the length as they are. The type of a character literal such as
-`'a'` is an integer type, and the literal converts to `uint8_t`, so `text[0] = 'L'` and
-`text[i] == '/'` are written as they are in C.
+- `count` is the byte count, as an `int`.
+- `bytes[index]` has the precondition that `index` is at least zero and at most `count`. It
+  returns the byte at `index` when `index` is less than `count`. It returns zero when `index`
+  is `count`: the bytes of a string are followed by a zero byte, which is what native code
+  expects after them ([N3]), and the view shows that byte. `count` does not count it.
+- The view conforms to `IEnumerable<uint8_t>` (SP #047), so `for (b in text.bytes)` runs once
+  for each byte of the string, in order. The loop does not run for the zero byte after them.
+
+A program cannot write a byte through the view. The type of a character literal such as `'/'`
+is an integer type, and the literal converts to `uint8_t`, so `text.bytes[i] == '/'` and
+`text.appendByte('/')` are written as they are in C.
+
+**[S3] `codePoints`.** `text.codePoints` is a view of the code points that the bytes of the
+string encode in UTF-8, of the type `String.CodePoints`. It is a value as `bytes` is. The view
+conforms to `IEnumerable<uint>` (SP #047) and has no other members: a program reads the code
+points with a loop, from the first to the last.
+
+The loop reads the bytes of the string from the beginning. Where the bytes that come next are
+the UTF-8 encoding of a code point, the loop yields that code point and goes on with the byte
+after them. Bytes that are not part of such an encoding yield U+FFFD: one U+FFFD stands for
+one or more of these bytes that follow one another, and for how many is unspecified. For a
+string whose bytes are valid UTF-8 the loop therefore yields the code points of the text, and
+for any other string the number of code points that it yields is unspecified.
+
+```slang
+String word = "naïve";              // six bytes: `ï` is the bytes 0xC3 and 0xAF
+for (b in word.bytes) { }           // runs six times
+for (c in word.codePoints) { }      // runs five times: the third `c` is 0xEF
+```
 
 **[S4] `substring`.** `text.substring(start, count)` has the precondition that `start`,
 `count` is a valid range of the string. It returns a string that has the bytes of that range.
 `text.substring(start)` returns the bytes from `start` to the end: it is
-`text.substring(start, text.length - start)`, with the precondition that `start` is at least
-zero and at most the length.
+`text.substring(start, text.bytes.count - start)`, with the precondition that `start` is at
+least zero and at most the byte count. A range counts bytes, so it can end between the bytes
+of one code point. The result is then a string like any other ([V2]).
 
 **[S5] Searching.** The following operations look for occurrences of one string in another.
 
 - `text.contains(other)` returns whether `other` occurs in `text`.
 - `text.startsWith(prefix)` returns whether `prefix` occurs in `text` at zero.
-- `text.endsWith(suffix)` returns whether `suffix` occurs in `text` at
-  `text.length - suffix.length`. It returns `false` when `suffix` is longer than `text`.
+- `text.endsWith(suffix)` returns whether `suffix` occurs in `text` at the byte count of
+  `text` minus the byte count of `suffix`. It returns `false` when `suffix` has more bytes
+  than `text`.
 - `text.indexOf(other, start)` has the precondition that `start` is at least zero and at most
-  the length of `text`. It returns the lowest number that is at least `start` and at which
+  the byte count of `text`. It returns the lowest number that is at least `start` and at which
   `other` occurs in `text`, or `none` when there is no such number. `start` is zero when the
   call does not give it.
 - `text.lastIndexOf(other)` returns the highest number at which `other` occurs in `text`, or
   `none` when `other` does not occur.
 
 The empty string occurs everywhere: `contains`, `startsWith` and `endsWith` return `true` for
-it, `indexOf` returns `start`, and `lastIndexOf` returns the length.
+it, `indexOf` returns `start`, and `lastIndexOf` returns the byte count of `text`.
 
-**[S6] `append` and `appendByte`.** `text.append(value)` adds the text of `value` ([F1]) after
-the last byte of the string. When `value` is a string, it adds the bytes of `value`.
-`text.appendByte(value)` adds one byte.
+**[S6] `append`, `appendByte` and `appendCodePoint`.** `text.append(value)` adds the text of
+`value` ([F1]) after the last byte of the string. When `value` is a string, it adds the bytes
+of `value`. `text.appendByte(value)` adds one byte. `text.appendCodePoint(value)` has the
+precondition that `value` is a code point, and adds the bytes of its UTF-8 encoding. A loop
+that appends every code point of `text.codePoints` to an empty string makes a string with the
+bytes of `text` when those are valid UTF-8.
 
 **[S7] `insert`.** `text.insert(index, other)` has the precondition that `index` is at least
-zero and at most the length. Afterwards `other` occurs in the string at `index`, and the bytes
-that were at `index` and after it follow in their old order. With `index` equal to the length
-it appends.
+zero and at most the byte count. Afterwards `other` occurs in the string at `index`, and the
+bytes that were at `index` and after it follow in their old order. With `index` equal to the
+byte count it appends.
 
 **[S8] `removeRange` and `clear`.** `text.removeRange(start, count)` has the precondition that
 `start`, `count` is a valid range of the string. It removes the bytes of that range, and the
@@ -433,8 +514,8 @@ bytes after them keep their order. `text.clear()` removes all bytes.
 **[S9] `replace`.** `text.replace(oldText, newText)` has the precondition that `oldText` is
 not empty. It returns a string in which every occurrence of `oldText` is replaced by
 `newText`, and leaves `text` as it is. The occurrences are found from the beginning of `text`:
-after an occurrence at `i`, the search goes on at `i + oldText.length`, so the occurrences
-that are replaced do not overlap, and the bytes of `newText` are not searched.
+after an occurrence, the search goes on after the last byte of that occurrence, so the
+occurrences that are replaced do not overlap, and the bytes of `newText` are not searched.
 
 **[S10] Trimming.** `text.trim()` returns the string without the ASCII whitespace bytes at its
 beginning and at its end. `trimStart()` removes those at the beginning only, and `trimEnd()`
@@ -458,11 +539,11 @@ empty list. `String.join(separator, text.split(separator))` is `text`.
 
 **[S14] Comparison.** `String` conforms to `IComparable` of the core module, so the operators
 `==`, `!=`, `<`, `<=`, `>` and `>=` of the core module compare two strings. Two strings are
-equal when they have the same length and the same byte at every index. The order is that of a
-dictionary over the bytes as unsigned numbers: at the first index at which two strings differ,
-the string with the smaller byte is less, and a string that occurs at zero in a longer string
-is less than the longer one. Two strings are equal exactly when they are identical in the
-sense of `IHashable` ([H3] of SP #045).
+equal when they have the same byte count and the same byte at every index. The order is that
+of a dictionary over the bytes as unsigned numbers: at the first index at which two strings
+differ, the string with the smaller byte is less, and a string that occurs at zero in a
+longer string is less than the longer one. Two strings are equal exactly when they are
+identical in the sense of `IHashable` ([H3] of SP #045).
 
 **[S15] Concatenation.** `left + right` returns the string that has the bytes of `left`
 followed by the bytes of `right`. `left += right` modifies `left`: it does what
@@ -517,15 +598,19 @@ do.
   exponent, which is written with `e`, and the text of `1.0` may be `1` or `1.0`.
 - `bool` conforms. The text is `true` or `false`.
 - `String` conforms. The text of a string is its bytes.
+- `StringLiteral` of SP #048 conforms. The text of a string constant is its text. A string
+  literal that is an argument of `format` or of `append` is a string constant in a module of
+  Slang 202c ([C1] of SP #048), and it is formatted as a string with the same bytes is.
 - A vector type conforms when its element type does. The text is `(`, the texts of the
   elements in order with a comma and a space between each two, and `)`: `(1, 2, 3)`.
 - A matrix type conforms when its element type does. The text is that of a vector whose
   elements are the rows: `((1, 0), (0, 1))`.
 
-**[F5] Specifiers of these conformances.** The conformances of `bool` and `String` have the
-precondition that the specifier is empty. A vector and a matrix format each element with the
-specifier that they are given. A specifier of an integer type, of `float` or of `double` has
-up to three parts, in this order, each of which may be left out:
+**[F5] Specifiers of these conformances.** The conformances of `bool`, `String` and
+`StringLiteral` have the precondition that the specifier is empty. A vector and a matrix
+format each element with the specifier that they are given. A specifier of an integer type,
+of `float` or of `double` has up to three parts, in this order, each of which may be left
+out:
 
 ```
 [[0]width] [.precision] [x | X]
@@ -533,7 +618,7 @@ up to three parts, in this order, each of which may be left out:
 
 - `width` is a decimal number that does not begin with `0`. When the text has fewer bytes than
   `width`, spaces are added before it until it has that many.
-- A `0` before `width` adds the digit `0` in place of the spaces, after the sign if the text
+- A `0` before `width` adds the digit `0` instead of the spaces, after the sign if the text
   has one. It has no effect on `inf`, `-inf` and `nan`.
 - `.precision` is allowed for `float` and `double` only, and `precision` is a decimal number.
   The text of a finite number is then the decimal number with exactly `precision` digits after
@@ -572,10 +657,9 @@ public struct StringBuilder
 {
     public __init();
 
-    public property int length { get; }
-
     [mutating] public void append<T : IFormattable>(T value);
     [mutating] public void appendByte(uint8_t value);
+    [mutating] public void appendCodePoint(uint value);
     [mutating] public void appendFormat<each T : IFormattable>(
         String pattern, expand each T arguments);
     [mutating] public void clear();
@@ -587,12 +671,13 @@ public struct StringBuilder
 **[B1]** `StringBuilder()` is a builder without bytes, and so is a variable of the type that
 is declared without an initial value.
 
-**[B2]** A builder is a value ([V1]). `length` is the number of its bytes, and a program reads
-it and cannot assign it.
+**[B2]** A builder is a value ([V1]). A program reads the bytes of a builder through the
+string that `toString()` returns ([B6]).
 
-**[B3] `append` and `appendByte`.** `builder.append(value)` does what
+**[B3] `append`, `appendByte` and `appendCodePoint`.** `builder.append(value)` does what
 `value.appendTo(builder, "")` does: it adds the text of `value` after the last byte of the
-builder. `builder.appendByte(value)` adds one byte.
+builder. `builder.appendByte(value)` adds one byte. `builder.appendCodePoint(value)` has the
+precondition that `value` is a code point, and adds the bytes of its UTF-8 encoding.
 
 **[B4] `appendFormat`.** `builder.appendFormat(pattern, arguments)` adds the bytes of the
 string that `format(pattern, arguments)` returns ([R1]), and has the preconditions of
@@ -768,12 +853,14 @@ today, and this proposal keeps them.
 ### Errors in the program
 
 **[P1]** A program is in error when it performs an operation whose precondition is false
-([S3], [S4], [S5], [S7], [S8], [S9], [S12], [F3], [F5], [R5], [N2], [N5], [N6]), and when it
+([S2], [S4], [S5], [S6], [S7], [S8], [S9], [S12], [B3], [F3], [F5], [R5], [N2], [N5], [N6]),
+and when it
 uses a pointer after the time for which [N3], [N4] or [N6] says that it is valid, or writes
 through a pointer of [N3] or [N4]. This proposal does not guarantee what happens then.
 
-**[P2]** An implementation *should* detect a false precondition of [S3], [S4], [S5], [S7],
-[S8], [S9], [S12], [F5] or [R5], and a result of `body` that is out of range ([N6]), in a
+**[P2]** An implementation *should* detect a false precondition of [S2], [S4], [S5], [S6],
+[S7], [S8], [S9], [S12], [B3], [F5] or [R5], and a result of `body` that is out of range
+([N6]), in a
 program that is compiled for debugging, and *should* then end the program with a message that
 names the operation, rather than go on. It *should not* spend time on the checks in a program
 that is not compiled for debugging. *Should* and *should not* have the meaning that
@@ -797,10 +884,13 @@ is compiled.
 Each item below is left out to keep this proposal small, and not because it is unwanted. Later
 proposals can add them.
 
-- Unicode. The module has no operation on code points or on the characters that a reader
+- Unicode beyond code points. The module has no operation on the characters that a reader
   sees, does not check that a string is valid UTF-8, and changes the case of ASCII letters
   only. It has no conversion to and from UTF-16, which some native interfaces take.
-- A `for` loop over the bytes of a string. A program counts from zero to `length`.
+- Random access to the code points of a string, their number, and the index of the byte at
+  which a code point begins.
+- Writing a byte of a string at an index, and reading the bytes of a builder without making a
+  string.
 - A part of a string that shares the bytes of the string. `substring` and `split` return
   strings that have bytes of their own.
 - Syntax for a string literal with values inside it, and a check of the pattern of `format`
@@ -827,21 +917,51 @@ Alternatives Considered
 **Strings that cannot be modified.** C#, Java and Go have no operation that changes a string:
 a program computes a new string and assigns it. Every other value of Slang can be modified
 through the variable that holds it, and SP #045 gives containers the same property. A string
-that could not be modified would be the exception, and `text[0] = 'L'` would have to be written
-as an expression that takes the string apart and puts it together again. The operations that
+that could not be modified would be the exception, and `text.removeRange(0, 2)` would have to
+be written as an assignment of a new string to the variable. The operations that
 modify a string add nothing to what a string means: each is equivalent to an assignment of a
 new string to the variable. They let an implementation reuse the memory of a string that
 shares its bytes with no other.
 
-**Characters instead of bytes.** Swift indexes a string by the characters that a reader sees,
-and other languages by code points. Either makes `length` and `text[i]` take time proportional
-to the length, or needs a second kind of index, and both need the tables of Unicode in the
-module. The text that host code works with is mostly names, paths and the formats of files
-and tools, for which the bytes of ASCII carry the structure, and UTF-8 keeps every byte of an
-ASCII character distinct from the bytes of other characters. Searching, splitting and
-comparing by bytes is therefore correct for UTF-8 text. What is not correct is taking a range
-that cuts a character in two, and changing the case of letters outside ASCII, which the
-module does not attempt.
+**A subscript and a length of the string itself.** The core module has `text.length` today,
+which counts bytes, and `text[i]` could be a byte beside it, as in Go and C++. Other
+languages give the same two expressions another unit: UTF-16 code units in C# and Java, code
+points in Python, and characters in Swift. A reader cannot tell from `text.length` what is
+counted, and code that assumes the wrong unit works for ASCII text and goes wrong for other
+text without a diagnostic. With the views, the unit is written where the contents are read:
+`text.bytes.count` counts bytes, and a loop over `text.codePoints` reads code points. For the
+same reason a string is not itself a sequence: `for (x in text)` would not say what `x` is.
+
+**Random access to code points.** `text.codePoints[i]` and `text.codePoints.count` would let
+a program treat a string as an array of code points. A code point takes one to four bytes in
+UTF-8, so the `i`-th code point is found only by reading the bytes before it. The subscript
+would take time proportional to `i`, and a loop that counts from zero to `count` and reads
+`codePoints[i]` would take time proportional to the square of the byte count, while it looks
+like a loop over an array. An implementation can make the subscript fast only by storing
+more. It can store four bytes for every code point, and then a string can no longer be handed
+to native code without a copy ([N3]). Or it can keep a table of positions beside the bytes,
+which has to be built for every string that is indexed and again after the string is
+modified. Swift, Rust and Go do not have the subscript for these reasons. A loop over the
+view takes constant time for each code point ([C2]), and a program that needs random access
+copies the code points into a list once.
+
+**Characters as the unit.** Swift's elements are the characters that a reader sees, which can
+consist of several code points. Finding them needs tables of Unicode in the module, and the
+result changes from one version of Unicode to the next. The text that host code works with is
+mostly names, paths and the formats of files and tools, for which the bytes of ASCII carry
+the structure, and UTF-8 keeps every byte of an ASCII character distinct from the bytes of
+other characters. Searching, splitting and comparing by bytes is therefore correct for UTF-8
+text, and the operations that take a position count bytes, the only unit in which every
+position is reached in constant time. What is not correct is taking a range that cuts a code
+point in two, and changing the case of letters outside ASCII, which the module does not
+attempt.
+
+**An error for bytes that are not valid UTF-8.** A loop over `codePoints` could have the
+precondition that the bytes are valid UTF-8, or yield an `Optional`. A program that reads a
+text from a file or from native code would then have to check every string before it looks at
+its code points. U+FFFD is what the Unicode Standard recommends to a reader that goes on, and
+what a loop of Go yields. The proposal does not say how many U+FFFD a run of such bytes gives
+([S3]), because the practices differ and a program has no use for the number.
 
 **Requiring valid UTF-8.** Rust guarantees that a string is valid UTF-8. Every string that
 comes from native code or from a file would then have to be checked, and the conversion could
@@ -900,9 +1020,14 @@ memory: the caller with a particular function, the callee at some later call, or
 conversion that the compiler inserts could not know the rule. The program receives a
 `NativeString`, converts it ([N2]) and frees the memory as the interface requires.
 
-**The names.** `length` is the name that `String` and `NativeString` have in the core module
-today, and it stays, although a list has `count`: a second name for the same number would
-serve no one, and removing `length` would break programs. `StringBuilder`, `IFormattable` and
+**Keeping `length` in the core module.** Removing `length` and `getLength()` from `String`
+breaks host code that reads them ([M3]). Keeping them would leave the question of the unit
+open in the one expression that programs write most often, and a program would have two
+spellings for the number of bytes. The replacement is mechanical: `text.length` becomes
+`text.bytes.count`. Shader code does not read the length of a string (SP #048).
+
+**The names.** `bytes` and `codePoints` name what the views contain, and `count` is the name
+that a list has for the number of its elements. `StringBuilder`, `IFormattable` and
 `IParsable` are the names of C#, and `format` is the name of Python, Rust and C++. `append` is
 the name that a list has for the same operation. `lendNativeString` follows
 `lendElementPointer` of SP #045.

@@ -459,25 +459,29 @@ The implicit arguments of a type therefore have to follow from its type argument
 reference is written and however the type arguments came to be known. Case 1 of [R1] keeps it
 so, because an established conformance is the one that every other reference finds. Case 2
 keeps it so if the constraints that it forwards from settle whether `S : I` holds, because the
-decision is then made when the type arguments are known. Case 3 does not keep it so when `S` or
-`I` mentions a generic parameter: the reference settles on *none* before the type argument is
-known. A call has the same implicit arguments, and nothing compares two calls for identity,
-which is why [R4] is acceptable for a function and not for a type.
+decision is then made when the type arguments are known. Case 3 keeps it so when no conformance
+that the program declares can apply to `S`, whatever its generic parameters stand for, because
+every reference then finds *none*. It does not keep it so when a declared conformance can apply
+for some type arguments: the reference settles on *none* before the type argument is known. A
+call has the same implicit arguments, and nothing compares two calls for identity, which is why
+[R4] is acceptable for a function and not for a type.
 
 **[R5] A type has one meaning.** A reference to a generic type (a struct, a class, an enum, an
 interface, or an alias of one) must decide every optional constraint of that type in the way in
 which a reference with the same type arguments decides it outside of all generic declarations.
 A program must not contain a reference to a generic type in which
 
-- case 3 of [R1] applies to an optional constraint, and `S` or `I` mentions a generic parameter
-  of a declaration around the reference; or
+- case 3 of [R1] applies to an optional constraint, `S` or `I` mentions a generic parameter of
+  a declaration around the reference, and a conformance that a type or an extension declares,
+  and that is visible at the reference, can apply: some types substituted for these generic
+  parameters give an `S` that conforms to `I` through it; or
 - an optional constraint is forwarded, and the derivation applies the inheritance step of [F1]
   to a constraint in scope, so that it takes a conformance such as `K : IBase` from
   `where optional K : IDerived`.
 
-The rule covers the types that the source names and the types of expressions, such as the result
-type of a call. It applies in the same way to a use of a conformance that an extension with
-optional constraints declares.
+The rule covers the types that the source names, including the target type of an extension, and
+the types of expressions, such as the result type of a call. It applies in the same way to a use
+of a conformance that an extension with optional constraints declares.
 
 The first form is the one of the example above:
 
@@ -498,6 +502,28 @@ The second `Cache` forwards the constraint. `Cache<File>` holds a `HashMap<File,
 drops its keys and `Cache<int>` holds a `HashMap<int, int>` that does not. Both are the types
 that these names denote outside of `Cache`.
 
+The first form applies only when some conformance can satisfy the constraint. Consider a type
+that never conforms to `IDroppable`:
+
+```slang
+struct Box<T>
+{
+    T value;
+}
+
+struct Shelf<K>
+{
+    HashMap<Box<K>, int> boxes;     // OK: unsatisfied for every `K`
+    HashMap<K[2], int> pairs;       // OK: unsatisfied for every `K`
+}
+```
+
+The program declares no conformance of `Box` or of an array to `IDroppable`, so no type argument
+makes `Box<K>` or `K[2]` droppable. Case 3 decides both constraints as unsatisfied, which is the
+decision that `HashMap<Box<File>, int>` gets outside of `Shelf`. In the first `Cache` above, the
+subject is the parameter `K` itself, and any droppable type can be substituted for it, so that
+reference is an error.
+
 A constraint can be forwarded through an extension. Consider `Wrapper` of [F1] as the key of the
 map:
 
@@ -517,7 +543,8 @@ struct Cache<K>
 The reference to `HashMap` has to decide `Wrapper<K> : IDroppable`. The only conformance of
 `Wrapper` to `IDroppable` is the one that the extension declares, and it requires
 `K : IDroppable`. The first `Cache` declares nothing about that constraint, so case 3 applies
-with a subject that mentions `K`, and the reference is an error. In the second `Cache`,
+with a subject that mentions `K`. The conformance of the extension applies to `Wrapper<K>` for
+every `K` that is droppable, so the reference is an error. In the second `Cache`,
 `K : IDroppable` is an optional constraint in scope, and [F1] derives `Wrapper<K> : IDroppable`
 from it with the conformance that the extension declares. The constraint of `HashMap` is
 forwarded: its argument is the conformance of the extension, built from the conformance of `K`,
@@ -548,6 +575,27 @@ argument, `Pool` would decide `K : IDroppable` as unsatisfied, and a reference t
 because [R4] already lets a call take the unsatisfied behavior for a conformance that the
 generic does not declare.
 
+The target type of an extension is a reference to a type as well. An extension of a type that
+has optional constraints therefore declares these constraints again, as optional or as required,
+for the generic parameters that its target mentions:
+
+```slang
+extension<K, V> HashMap<K, V>       // error: cannot decide the constraints of `HashMap` here
+{
+    int getCount() { ... }
+}
+
+extension<K, V> HashMap<K, V>
+    where optional K : IDroppable
+    where optional V : IDroppable
+{
+    int getCount() { ... }          // OK: a member of every `HashMap`
+}
+```
+
+By [R3], the optional constraints do not restrict the second extension. It applies to every
+`HashMap`, and its members are allowed to test both constraints.
+
 **[R6]** A generic type alias may name a type without declaring the optional constraints of that
 type. A reference to the alias must decide them, in the way a reference to the aliased type with
 the same arguments does.
@@ -575,7 +623,11 @@ constraint for every element of the pack. A reference must decide them one by on
 applies to every element it produces.
 
 **[P2]** Inside the pattern of an `expand`, the constraint of the element that is being expanded
-is in scope with the subject `each P`, so that a reference in the pattern forwards it ([F1]).
+is in scope with the subject `each P`, so that a reference in the pattern forwards it ([F1]). A
+lambda expression inside the pattern must not refer to the element that is being expanded,
+neither to its type `each P` nor to its value. A pattern that needs several statements for an
+element calls a generic that has an optional constraint on a single type ([P3]); a lambda
+expression inside that generic is not restricted.
 
 **[P3]** A program must not apply `is` to a type pack `P` or to its element `each P`. Code that
 has to treat the elements differently passes each element to a generic with an optional
@@ -608,7 +660,8 @@ void printAll<each T>(expand each T values)
 **[I2]** A type that conforms to the interface must decide the constraint where it declares the
 conformance, and the decision is part of the conformance. A conformance belongs to its type, so
 [R5] applies to this decision as it applies to a reference to a type: the decision must follow
-from the type alone.
+from the type alone. A generic type for which the program declares no conformance to `I`
+therefore decides the constraint as unsatisfied for all of its type arguments.
 
 **[I3]** Wherever `T : IFoo` is established and `IFoo` declares `where optional This : I`, an
 optional constraint `T : I` is in scope ([F1]). It may be tested with `if (T is I)`, and a
@@ -655,9 +708,15 @@ is differentiable with respect to `x`. If the interface declares
 `this` for the conforming types that are differentiable.
 
 **[A4]** A program must not name `fwd_diff(f)` or `bwd_diff(f)` where the signature of the
-derivative depends on a constraint that is forwarded. The derivative may be named where the
-constraint has been checked with `if`, or where the reference decides it by case 1 or case 3 of
-[R1].
+derivative depends on an optional constraint in scope ([F1]) whose decision is not the same in
+every use of the generic declarations around the name. The derivative may be named in the block
+of an `if` that checks the constraint ([U2]), where the constraint is satisfied in every use.
+
+Two kinds of constraints in scope have a decision that changes from use to use. The first is an
+optional constraint of a generic declaration around the name, which a reference to `f` forwards.
+The second is a constraint that an interface declares on `This`, when the conforming type is a
+generic parameter ([I3]). A signature that depends only on decisions made by case 1 or case 3 of
+[R1], or on the conformance of a type that is not a generic parameter, is the same in every use.
 
 Consider a differentiable function with one optional constraint, and three functions that name
 its derivative:
@@ -703,6 +762,30 @@ is differentiable and as a `T` in the others, so the call has no single type tha
 the reference is written: the constraint is established inside the `if`, `T` is a concrete type
 in `concrete`, and `plain` declares nothing about the constraint, so [R4] decides it as
 unsatisfied.
+
+The rule also covers a function object whose type is a generic parameter. `IDifferentiableFunc`
+declares `where optional This : IDifferentiable`, so `F : IDifferentiable` is in scope wherever
+`F : IDifferentiableFunc<float, float>` is established, and its decision is the one of the type
+that `F` stands for:
+
+```slang
+void run<F>(F f, float x)
+    where F : IDifferentiableFunc<float, float>
+{
+    // error: the derivative takes `f` as a `DifferentialPair<F>` or as an `F` depending on
+    // `F : IDifferentiable`
+    let r = fwd_diff(apply<float, float, F>)(f, diffPair(x));
+
+    if (F is IDifferentiable)
+    {
+        // OK: the constraint is satisfied in every use that reaches this block
+        let d = fwd_diff(apply<float, float, F>)(diffPair(f), diffPair(x));
+    }
+}
+```
+
+`fwd_diff(apply<float, float, Scale>)` is allowed everywhere: `Scale` decided the constraint
+where it declared its conformance to the interface.
 
 ### The differentiable function interfaces
 

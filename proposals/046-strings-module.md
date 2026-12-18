@@ -303,11 +303,13 @@ changes a byte in order to make them so.
 The rule is the one that [V6] of SP #045 states for a container, and it holds for the same
 reason: on these targets the bytes of a string are created when the program runs, also when the
 string is made from a string literal. A string literal can be written wherever a string is
-needed, and a `static` variable that is not `const` can hold a string:
+needed, a `static` variable that is not `const` can hold a string, and a constant text has
+the type `StringLiteral` of SP #048, which converts to a string where one is needed:
 
 ```slang
-static const String title = "viewer";    // error
-static String lastMessage = "";          // a string that the program replaces
+static const String title = "viewer";           // error
+static const StringLiteral name = "viewer";     // a constant text (SP #048)
+static String lastMessage = "";                 // a string that the program replaces
 ```
 
 ### What operations cost
@@ -786,7 +788,9 @@ containers of SP #045 are, which are the CPU host targets. It is an error to use
 in code that is compiled for another target.
 
 **[T2]** The proposal does not change how the type `String` and string literals can be used
-in code that is compiled for another target.
+in code that is compiled for another target. SP #048 says what `String` means in such code:
+it stands for the type `StringLiteral` of that proposal, a text that is known when the program
+is compiled.
 
 ### What this proposal leaves out
 
@@ -810,10 +814,10 @@ proposals can add them.
 - Regular expressions, and comparisons and conversions that depend on a language or a region.
 - Writing text to the console or to a file.
 - A `static const` variable of the type `String` whose initial value is a string literal
-  ([V3]).
+  ([V3]). SP #048 has the type `StringLiteral` for a constant text.
 - `String` as the result or as an `out` parameter of a native function ([N7]).
 - A choice of allocator, as for the containers.
-- Strings in shader code beyond what the language has today ([T2]).
+- Strings in shader code ([T2]), which are the subject of SP #048.
 - Access from more than one thread. What SP #045 says about a container holds for a string
   and for a builder: a program must not hand one, or a copy of one, to another thread.
 

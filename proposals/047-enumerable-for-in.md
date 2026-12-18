@@ -128,13 +128,15 @@ What a programmer needs to know:
 
 - **`for (x in sequence)` runs its body once for each element**, in the order of the sequence.
   `x` is the element. It is a new variable in each iteration, and the body cannot assign to it.
-  `for (let x in sequence)` is the same loop.
+  The loop takes the name alone: `for (let x in sequence)` and `for (var x in sequence)` are
+  errors.
 - **`break` and `continue` work as in every loop.**
 - **The loop is part of Slang 202c.** A module in an earlier language version cannot use it.
 - **A type is a sequence by conforming to `IEnumerable<T>`.** It declares a type `Cursor`, a
   method `makeCursor()` that returns a cursor at the first element, and a method
   `readAndMoveNext` that returns the element at a cursor and moves the cursor to the next
-  element, or returns `none` when no element is left.
+  element, or returns `none` when no element is left. The loop accepts no other type: a type
+  that has the two methods and does not conform is not a sequence.
 - **Arrays are sequences**, and so are `ArrayList` and `Dictionary` of SP #045.
 - **A loop reads its sequence until the loop ends, and nothing may write to the sequence
   meanwhile.** The body must not assign to the sequence or to one of its elements, and it must
@@ -214,36 +216,54 @@ that type.
 
 ```
 for-in-statement:
-    'for' '(' 'let'? identifier 'in' expression ')' statement
+    'for' '(' binding-pattern 'in' expression ')' statement
+
+binding-pattern:
+    identifier
 ```
 
 **[L1] Syntax.** A statement that begins with `for (`, an identifier and `in` is a `for`-`in`
-loop, unless the token after `in` is `=`, `;` or `,`. So is a statement that begins with
-`for (`, `let`, an identifier and `in`, with the same exception. The identifier in front of `in`
-is the *loop variable*, the expression is the *sequence expression*, and the statement is the
-*body*. `in` keeps its other uses: it is not a reserved word, and `for (int in = 0; in < n;
-in++)`, `for (int in; ...)` and `for (int in, step = 1; ...)` are ordinary `for` loops that
-declare a variable named `in`.
+loop, unless the token after `in` is `=`, `;` or `,`. The expression is the *sequence
+expression*, and the statement is the *body*. `in` keeps its other uses: it is not a reserved
+word, and `for (int in = 0; in < n; in++)`, `for (int in; ...)` and `for (int in, step = 1;
+...)` are ordinary `for` loops that declare a variable named `in`.
+
+What stands in front of `in` is a *binding pattern*: syntax that names the immutable variables
+that a value is bound to. The binding pattern of this proposal is one identifier, the *loop
+variable*, which is bound to the whole value. The loop is stated in terms of a binding pattern
+so that a form that a later proposal adds to binding patterns becomes a form of the loop. The
+form `[a, b, c]` of SP #011, which takes a tuple, an array or a struct apart, would give the
+loop `for ([key, value] in table)`.
 
 **[L2] Language version.** The `for`-`in` loop is part of Slang 202c. A module whose language
 version (SP #012) is earlier and that contains a `for`-`in` loop is ill-formed, and the compiler
 reports an error for the loop.
 
-**[L3] `var`.** `for (var x in sequence)` is ill-formed, and the compiler reports an error that
-says so. The loop variable holds a copy of the element ([L6]), and a variable that the body
-could assign to would read as a way to change the element.
+**[L3] `let` and `var`.** A statement that begins with `for (`, then `let` or `var`, an
+identifier and `in` is ill-formed, unless the token after `in` is `=`, `;` or `,` as in [L1].
+The compiler reports an error that says that the loop takes the name of its variable alone.
+The loop variable is immutable without a keyword ([L6]), so `let` would add nothing. `var`
+would declare a variable that the body can assign to, and because the loop variable holds a
+copy of the element, such an assignment would read as a way to change the element.
 
-**[L4] The sequence.** The type of the sequence expression conforms to `IEnumerable<T>` for some
-type `T`. The loop evaluates the sequence expression once, before the first iteration, and calls
-`makeCursor()` on the sequence once. It keeps the cursor in a variable that the program cannot
-name, and that variable goes out of scope when the loop ends.
+**[L4] The sequence.** The type of the sequence expression conforms to `IEnumerable<T>` for
+exactly one type `T`, which is the element type of the loop. The `makeCursor` and
+`readAndMoveNext` of the loop are the methods of that conformance. The loop evaluates the
+sequence expression once, before the first iteration, and calls `makeCursor()` on the sequence
+once. It keeps the cursor in a variable that the program cannot name, and that variable goes
+out of scope when the loop ends.
 
-A type can conform to `IEnumerable<T>` for more than one type `T`. The methods that the loop
-calls are the ones that the calls `sequence.makeCursor()` and `sequence.readAndMoveNext(cursor)`
-of [L8] resolve to, and `T` is the element type of that `readAndMoveNext`. When one of the two
-calls is ambiguous, the loop is ill-formed, and the compiler reports an error. The calls are
-ambiguous for a sequence whose type is a generic parameter `S` with the two constraints
-`S : IEnumerable<int>` and `S : IEnumerable<float>`.
+A loop is ill-formed, and the compiler reports an error, when the type of its sequence
+expression
+
+- conforms to `IEnumerable<T>` for no type `T` ([L10]), or
+- conforms to `IEnumerable<T>` for more than one type `T`, as a type does that conforms to
+  `IEnumerable<int>` and to `IEnumerable<float>`, whether it is a struct or a generic parameter
+  with the two constraints.
+
+A type that conforms for more than one `T` is a sequence of each of them all the same: a
+generic function with the constraint `S : IEnumerable<int>` visits a value of that type as a
+sequence of `int`.
 
 **[L5] Iterations.** The loop then repeats the following. It calls `readAndMoveNext` on the
 sequence with the cursor. When the result is `none`, the loop ends, and the statement after the
@@ -251,9 +271,9 @@ loop is executed. When the result holds a value, the loop initializes the loop v
 that value and executes the body.
 
 **[L6] The loop variable.** The loop variable has the type `T`. It is a new variable in each
-iteration, it is immutable like a variable that `let` declares, with or without the `let` in the
-loop, and its scope is the body. It hides a declaration of the same name around the loop. It
-holds a copy of the element: nothing that the body does with it changes the sequence.
+iteration, it is immutable like a variable that `let` declares, and its scope is the body. It
+hides a declaration of the same name around the loop. It holds a copy of the element: nothing
+that the body does with it changes the sequence.
 
 **[L7] Leaving the loop.** `break` in the body ends the loop, and `continue` ends the current
 iteration and goes on with the next call of `readAndMoveNext`. A `for`-`in` loop can have a
@@ -268,7 +288,8 @@ for (x in sequence)
 ```
 
 behaves as the following loop does, where `cursor` stands for a name that the program cannot
-use, except that the sequence expression is evaluated once ([L4]):
+use and the two calls are calls of the methods of the conformance ([L4]), except that the
+sequence expression is evaluated once:
 
 ```slang
 for (var cursor = sequence.makeCursor();;)
@@ -296,9 +317,10 @@ The body can read the sequence, and it can write to a copy of it. Whether the lo
 elements from the storage location or from a copy of the sequence that it makes before the
 first iteration cannot be observed, and an implementation is free to do either.
 
-**[L10]** Whether a `for`-`in` loop accepts a sequence expression whose type does not conform to
-`IEnumerable<T>` but has the methods `makeCursor` and `readAndMoveNext` is unspecified. A
-program must not rely on either answer.
+**[L10] No sequence without the conformance.** The loop goes by the conformance and not by the
+names of the methods. A loop over a sequence expression whose type has methods named
+`makeCursor` and `readAndMoveNext` and does not conform to `IEnumerable<T>` is ill-formed
+([L4]).
 
 ### Arrays
 
@@ -328,7 +350,8 @@ Each item below is left out to keep this proposal small. Later proposals can add
 
 - A loop variable that can be assigned, and a loop variable that refers to the element in the
   sequence, so that the body can modify the element in place.
-- A loop variable that takes a tuple or a struct apart, as in `for ((key, value) in table)`.
+- A binding pattern that takes a tuple, an array or a struct apart, as `let [a, b, c] = tuple;`
+  of SP #011 does. The loop would get it as `for ([key, value] in table)` ([L1]).
 - A type for a range of integers, and a syntax for one, such as `0..<n`.
 - Conformances of vectors, matrices, strings and buffer types.
 - Operations on sequences, such as `map`, `filter`, counting the elements or collecting them
@@ -423,8 +446,8 @@ states the same requirement in one place, and the type of `readAndMoveNext` is `
 without a step through an equality constraint on an associated type. The price is that a type
 can conform to `IEnumerable<int>` and to `IEnumerable<float>` at once, for example with one
 `readAndMoveNext` whose result converts to the result type of both requirements. Generic code
-that asks for one of the two is unaffected, and a loop over a sequence for which the choice is
-ambiguous is an error ([L4]).
+that asks for one of the two is unaffected, and a loop over a sequence whose type conforms for
+more than one element type is an error ([L4]).
 
 **A keyword `foreach`.** C# has one. It would be a new reserved word, and programs that use the
 name would break. `for` with `in` needs no reserved word ([L1]).
@@ -443,7 +466,13 @@ sequence, which is not what the loop appears to say. The form is an error ([L3])
 body modifies the elements of its sequence is a different feature, and this proposal reserves
 no spelling for it. A later proposal would mark the loop variable the way a parameter is
 marked, as in `for (inout x in sequence)`, rather than with `var`, and would add the operations
-that a sequence needs for it.
+that a sequence needs for it, for example a subscript that takes a cursor and has a `ref`
+accessor. Not every sequence can provide one, which is a question for that proposal.
+
+**`for (let x in sequence)`.** An earlier draft accepted `let` in front of the loop variable,
+with no effect. The form looks like `if (let x = e)` and means something else: the `if` binds
+`x` only when `e` holds a value, and the loop binds its variable in every iteration. The loop
+takes a binding pattern alone ([L1]), and the form is an error ([L3]).
 
 **An interface with a count and a subscript.** This is what `IArray<T>` is, and generic code
 for arrays keeps using it. It does not describe a sequence without cheap numbering, which is
@@ -471,8 +500,9 @@ that it is written in with its language version (SP #012). Slang 202c is the ver
 loop becomes part of ([L2]); the interface is a declaration of the core module and needs no
 such rule ([I1]).
 
-**Requiring the conformance in the loop.** [L10] leaves open whether a type that has the methods
-without the conformance is accepted. Requiring the conformance would let the compiler report a
-missing one in terms of the loop; accepting the methods is what C# does, and it lets a type
-that cannot conform, for lack of a single element type for example, still be used in a loop.
-The proposal promises neither until there is experience with the loop.
+**Accepting a type that has the methods without the conformance.** C# does, and an earlier
+draft of this proposal left the question open. A loop that goes by the names of two methods
+makes a sequence of every type that happens to have them, and what the loop means then depends
+on how two calls resolve and not on a declaration that says that the type is a sequence. Slang
+states what a type can do with conformances, and the loop requires one ([L10]). A type that
+lacks the conformance can get it from an extension.

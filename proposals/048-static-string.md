@@ -1,0 +1,738 @@
+SP #048: `StaticString`, and `String` in shader code
+=================
+
+This proposal adds the type `StaticString` to the core module. The value of a `StaticString`
+is always the text of a string literal of the program: a string literal makes a *static
+string*, and nothing else does. `getStringHash` takes a static string, a static string can be
+a `static const` variable, a parameter, a default argument, a result, a field and an element
+of an array, and it converts to `String` and to `NativeString`. The type is available in every
+language version and for every target. From Slang 202c on, a string literal whose context
+asks for no other type is a static string.
+
+What a program can do with a static string when it runs depends on the target. A target whose
+programs run on a CPU keeps the bytes of the string literals in the program, and a static
+string is a pointer to them there: the program can select one of several texts when it runs,
+store it and pass it on. A shading language has no such bytes, so a program for such a target
+has to use each static string in a way that leads back to one literal. That is a restriction
+of those targets, and not what the type means.
+
+With the type, `String` becomes a type of code that runs on the host, where a string is a
+value that the program computes (SP #046). Code that is compiled for another target has only
+ever used `String` for the texts of literals. Such code keeps its meaning: `String` stands for
+`StaticString` there. Declaring a variable, a parameter, a result or a field with the type
+`String` in such code is deprecated in Slang 202c, and it is an error in the language version
+after it, which this proposal calls Slang 202d.
+
+Status
+------
+
+Status: Design Review
+
+Implementation: [PR 15304](https://github.com/shader-slang/slang/pull/15304), without the
+deprecation of [G2]
+
+Author: Yong He
+
+Reviewer: TBD
+
+Background
+----------
+
+`String` has two meanings today, and the target that the code is compiled for decides which
+one applies.
+
+In code that runs on the host, a string is a value that the program computes. It comes from a
+file, from native code or from other strings, and its length is known only when the program
+runs. SP #046 gives such a string the operations of a text type and keeps its bytes on the
+heap.
+
+In shader code there is nothing that a string could be when the program runs. A shader uses a
+string for one purpose: `getStringHash` turns a string literal into an integer when the program
+is compiled, and the program that runs works with the integer. The application asks the
+compiler for the texts of the literals that a program hashes, and turns an integer that the
+shader wrote back into text. Helpers for debugging and logging are written this way:
+
+```slang
+void print<T : IPrintable>(String message, T value)
+{
+    writeRecord(getStringHash(message), value);
+}
+
+static const String kStage = "lighting";
+
+void shade(float3 radiance)
+{
+    print("radiance", radiance);
+    print(kStage, 1);
+}
+```
+
+The type of `message` is `String`, but the function compiles only when the argument of every
+call leads back to a string literal. For a string that it cannot trace back, the compiler
+reports that `getStringHash` can only be called when its argument is statically resolvable to
+a string literal. The `String` of a shader is the text of a literal, and the `String` of the
+host is a value that the program computes.
+
+The two meanings do not fit into one type:
+
+- A `static const` variable of the type `String` is ordinary in shader code and an error in
+  host code ([V3] of SP #046), because the bytes of a string of the host are created when the
+  program runs.
+- The operations of a string, from its length to everything in the module `strings`, exist in
+  host code and not in shader code, and the type does not say so.
+- That a string of a shader has to lead back to a literal is a rule of no type. The signature
+  `int tag(String name)` is the same for a function that hashes `name`, which cannot take a
+  string that the program computed, and for a function that can.
+
+Host code has texts of literals as well: the names of the values of an enumeration, the
+categories of a log, the keys of a table that is written into the program. Such a text never
+changes and exists for as long as the program runs, so a program should be able to keep it in
+a constant, in a table and in a field without creating a string. A `String` cannot say that,
+because it owns bytes that the program makes, and a `NativeString` cannot either, because it
+is any pointer that native code hands to the program.
+
+Related Work
+------------
+
+**Swift** has `StaticString` beside `String`, as the type of a text that is known when the
+program is compiled. A string literal has the type `String` unless its context asks for
+`StaticString`, and a `StaticString` cannot be made from a `String`. A value of the type
+refers to static data of the program, so a program keeps such values in variables and in
+collections and selects among them when it runs. The standard library uses the type for the
+file name that `#file` denotes, as in the parameter `file: StaticString = #file` of
+`fatalError`.
+
+**C++** makes a string literal an array of `const char` that exists for the whole run of the
+program, and `std::string` is the value that a program computes. A parameter of the type
+`const char*` or `std::string_view` does not say whether its argument is a literal. A program
+that needs to know uses a `consteval` function or, since C++20, a template parameter of a
+class type that holds the characters.
+
+**Rust** gives a string literal the type `&'static str`, a borrowed text that lives as long as
+the program, and `String` is the text that a program owns and builds. A program stores a
+`&'static str` and selects among several when it runs.
+
+**HLSL and GLSL** have no strings that a program computes. They accept a string literal as the
+format of `printf` and of `debugPrintfEXT`.
+
+This proposal follows Swift, in the name of the type as well: a second type stands for the
+text of a literal, a string literal is of that type where its context asks for it, a value of
+the type is data on a target that has the bytes, and no string that a program computes
+converts to it. It differs from Swift for a literal whose context asks for no type: such a
+literal is a `String` in Swift, and a `StaticString` in Slang 202c ([C1]).
+
+Proposed Approach
+-----------------
+
+A static string is declared and passed like any other value:
+
+```slang
+static const StaticString kStage = "lighting";
+
+void recordFailure(int messageHash);
+
+// The hash of a name.
+int tag(StaticString name)
+{
+    return getStringHash(name);
+}
+
+// A default argument is a static string as well.
+void check(bool condition, StaticString message = "check failed")
+{
+    if (!condition)
+        recordFailure(getStringHash(message));
+}
+
+void shade(float3 radiance)
+{
+    let stage = tag(kStage);                            // the hash of "lighting"
+    check(all(radiance >= 0), "negative radiance");
+    check(stage != tag("shadow"));                      // records "check failed"
+}
+```
+
+The code above compiles for every target. In it, each static string that is hashed leads back
+to one literal, which is what a shader target needs.
+
+The same declarations compile for the host, where a static string also converts to a string:
+
+```slang
+import slang.strings;
+
+static const StaticString kTitle = "viewer";    // `static const String` is an error here
+
+String makeTitle(String userName)
+{
+    String title = kTitle;      // a string with a copy of the bytes of the text
+    title += " - ";
+    title += userName;
+    return title;
+}
+```
+
+On the host, and on every other target that keeps the bytes of its literals, a static string
+is also data. The program below keeps texts in a table and in a field, and selects one when
+it runs:
+
+```slang
+static const StaticString kLevelNames[3] = { "info", "warning", "error" };
+
+struct Record
+{
+    StaticString level;         // the text of a literal: nothing owns it, nothing frees it
+    int line;
+}
+
+Record makeRecord(int level, int line)
+{
+    Record record;
+    record.level = kLevelNames[level];      // selected when the program runs
+    record.line = line;
+    return record;
+}
+
+void show(Record record)
+{
+    NativeString level = record.level;      // the pointer itself: no copy
+    printf("%s at line %d\n", level, record.line);
+}
+
+int levelTag(Record record)
+{
+    return getStringHash(record.level);     // computed when the program runs
+}
+```
+
+In a module of Slang 202c, a literal is a static string until the program asks for a string:
+
+```slang
+let separator = " - ";          // a static string
+String title = "viewer";        // a string: the variable names the type
+title += separator;             // the static string converts to a string
+```
+
+What a programmer needs to know:
+
+- **A static string is the text of a string literal.** A literal makes one, and nothing else
+  does: no operation builds a static string when the program runs.
+- **There are three string types.** `StaticString` is the text of a string literal, on every
+  target. `String` is a text that the program computes, on host targets. `NativeString` is
+  the pointer to bytes that native code expects.
+- **A string literal is of the type that its context asks for.** Where the context asks for
+  none, as in `let name = "sky";`, it is a `StaticString` from Slang 202c on, and a `String`
+  in earlier language versions.
+- **A static string converts to `String` and to `NativeString`.** The conversion to `String`
+  copies the bytes, and the conversion to `NativeString` costs nothing. A string that the
+  program computes does not convert to a static string.
+- **On a CPU target a static string is a value like any other.** The program selects one
+  when it runs, keeps it in a field or in an array, and passes it to and returns it from any
+  function. `getStringHash` of such a value is the integer that the literal has.
+- **On a shader target each use has to lead back to one literal**, through constants,
+  variables that are written once, parameters and results.
+- **Host code names the type `String` where it wants a string.** `String name = "sky";`
+  declares a string that the program can modify. `var name = "sky";` declares a static string
+  in a module of Slang 202c.
+- **A constant text is a `static const StaticString`**, in host code and in shader code.
+- **Shader code uses `StaticString`.** Shader code that declares the texts of its literals as
+  `String` keeps working in the language versions before Slang 202c, gets a warning in
+  Slang 202c, and is an error in Slang 202d.
+
+Detailed Explanation
+--------------------
+
+The rules below are numbered so that they can be referred to.
+
+### Terms
+
+- A **static string** is a value of the type `StaticString`. It has a **text**, which is a
+  sequence of bytes. The text of a string literal is the UTF-8 encoding of the characters that
+  the literal denotes ([V2] of SP #046).
+- Code is **compiled for a target** when it is part of a program that the compiler generates
+  for that target: the entry points of the program and the declarations that they use,
+  directly or through other declarations.
+- A **host target** is one of the targets of [T1] of SP #046, on which a string is a value
+  that the program computes. **Host code** is code that is compiled for a host target, and
+  **shader code** is code that is compiled for any other target. The name is for brevity: code
+  that is compiled for a CPU target that is not a host target is shader code as well. A
+  declaration of a module can be host code in one program and shader code in another.
+- A target **has string data** when the bytes of the string literals of a program exist in
+  the program that runs, so that a `NativeString` is a pointer to bytes on that target. The
+  host targets have string data, and so do the other targets whose programs run on a CPU. The
+  targets that generate HLSL, GLSL, SPIR-V, Metal Shading Language and WGSL have none. For
+  every other target, this proposal does not specify which of the two holds.
+- The **language version** of a declaration is the language version of the module that
+  contains it (SP #012). **Slang 202d** is the name that this proposal uses for the language
+  version that follows Slang 202c.
+- `string` is an alias of `String` in the core module. Every rule for `String` holds for it.
+
+### The type
+
+**[L1]** `StaticString` is a type of the core module. A module of every language version can
+name it, and it can be used in code that is compiled for every target.
+
+**[L2]** The operations on a static string are `getStringHash` ([H1]) and the conversions to
+`String` and to `NativeString` ([C2], [C3]). This proposal gives the type no other members.
+SP #046 adds the operations that read a text to it, in host code that imports the module
+`strings`. The type has no default value: a variable, a field or an element of the type holds
+a static string once the program has stored one in it.
+
+### A static string is the text of a literal
+
+**[O1] Origin.** The value of a `StaticString` is always the text of a string literal of the
+program. A string literal makes a static string ([C1]), and no other operation does: the type
+has no initializer, a `NativeString` does not convert to it, and a `String` that the program
+computes does not convert to it ([C4]).
+
+**[O2] Copies.** A static string is a value. Initializing or assigning a variable with one,
+passing it as an argument, returning it, and storing it in a field or in an element gives a
+static string with the same text. The text does not change, and it exists for as long as the
+program runs, so a static string is valid for as long as the program keeps it. Nothing owns
+the text, and nothing releases it.
+
+**[O3] The boundary of the program.** A program cannot receive a static string from outside,
+because nothing outside the program can promise that a value is the text of one of its
+literals. A parameter of an entry point, a shader parameter, and a parameter or a result in
+the signature of a native function cannot have the type `StaticString`. A program that passes
+a text to native code converts it to a `NativeString` ([C3]). The language gives a static
+string no size and no layout that code outside the program could rely on.
+
+### Static strings when the program runs
+
+**[R1] A target that has string data.** In code that is compiled for a target that has string
+data, a static string is a value that the program has when it runs, and every expression of
+the type `StaticString` can be used wherever a value can be: as the value of a variable that
+is assigned more than once, of a field, of an element of an array and of a global variable, as
+an operand of a conditional expression, as an argument and as the result of every function,
+including a function that calls itself and a method that is selected when the program runs,
+and as a type argument. `getStringHash` and the conversions of [C2] and [C3] accept every
+static string there.
+
+**[R2] A target without string data.** A program for a target without string data has no
+bytes of a text when it runs. In code that is compiled for such a target, `getStringHash` and
+the conversion to `NativeString` ([C3]) *read* the text of their operand, and the compiler has
+to know the text at every read: the operand has to be an expression that leads back to one
+string literal. A program with a read at which the compiler does not know the text is in
+error for that target, and the compiler reports the error.
+
+The compiler knows the text of an expression of the type `StaticString` when the expression
+is one of the following:
+
+1. A string literal.
+2. The name of a `static const` variable whose initial value is an expression of this list.
+3. The name of a local variable that is declared with an initial value that is an expression
+   of this list, and that is not assigned afterwards.
+4. The name of a parameter that is not an `out`, `inout` or `ref` parameter, for a call of the
+   function whose argument is an expression of this list. The argument is the default argument
+   of the parameter when the call passes none. Each call is considered by itself, so two calls
+   can pass different texts:
+
+   ```slang
+   int tag(StaticString name) { return getStringHash(name); }
+
+   let a = tag("albedo");      // reads "albedo"
+   let b = tag("normal");      // reads "normal"
+   ```
+
+   The call has to name the function or the method that is called, which includes a generic
+   function and a method of an interface to which a generic parameter conforms. A call that
+   selects a method when the program runs, through a value of an interface type, is not such a
+   call. The function must not call itself, directly or through other functions. `this` in a
+   method that is not `[mutating]` is such a parameter, and its argument is the value that
+   the method is called on.
+5. A call of a function that has a single `return` statement, when the expression of that
+   statement is an expression of this list for that call.
+
+The compiler may know the text of other expressions, such as a conditional expression whose
+condition is a constant. Whether it does is not specified, and a program that is meant to
+compile for such a target with every implementation uses the expressions of the list.
+Examples of expressions that are not in the list are a field of a struct, an element of an
+array, a variable that is assigned in a branch, and a conditional expression whose condition
+is computed when the program runs.
+
+**[R3] The rule depends on the target, and not on the declaration.** [R2] applies to code
+when it is compiled for a target without string data. A declaration of a module can therefore
+be valid in a program for one target and in error in a program for another. Consider:
+
+```slang
+StaticString describe(bool lit)
+{
+    StaticString on = "on";
+    StaticString off = "off";
+    return lit ? on : off;
+}
+
+int tagOfState(bool lit)
+{
+    return getStringHash(describe(lit));
+}
+```
+
+In a program for a host target, or for another target that has string data, `describe`
+returns one of two pointers, and `tagOfState` hashes the bytes that the pointer leads to
+([H1]). In a program for SPIR-V, `tagOfState` is in error: the operand of `getStringHash` is
+a call whose `return` statement returns a conditional expression, and its condition is
+computed when the program runs. The expression leads back to two literals and not to one, and
+the program that runs has no bytes from which it could compute the hash. The types are the
+same in both programs. What differs is whether the target can hold the value.
+
+### `getStringHash`
+
+**[H1]**
+
+```slang
+int getStringHash(StaticString text);
+```
+
+The function returns an integer that depends on the bytes of `text` and on nothing else: two
+calls with the same text return the same integer, in every module, in every program and for
+every target, whether the compiler computes the integer for a literal or the program computes
+it when it runs. Two different texts can have the same integer. This proposal does not change
+the integer that `getStringHash` returns for a string literal today.
+
+**[H2] A text that contains a zero byte.** The integer that `getStringHash` returns, and the
+bytes of the `String` that the conversion of [C2] makes, are not specified for a static string
+whose text contains a zero byte. Consider:
+
+```slang
+// Compiled for a target that has string data.
+static const StaticString kPacked = "ab\0cd";       // five bytes, the third one is zero
+static const StaticString kPlain = "plain";
+
+int tagOf(bool packed)
+{
+    StaticString chosen = packed ? kPacked : kPlain;
+    return getStringHash(chosen);
+}
+
+bool sameTag()
+{
+    return getStringHash(kPacked) == tagOf(true);   // not specified
+}
+```
+
+A target that has string data passes a static string on as a pointer to the bytes of its
+text, and the zero byte that follows the text is what says where the text ends ([C3]). The
+operand of the first `getStringHash` leads back to the literal, whose five bytes the compiler
+sees. The operand of the second one is a pointer that the program selected, and the text that
+this pointer leads to ends at its first zero byte, after `ab`. An implementation may hash all
+five bytes in both calls, or the two bytes in the second one.
+
+### Conversions
+
+**[C1] String literals.** A string literal is a constant of whichever of the types
+`StaticString`, `String` and `NativeString` its context asks for: the type of the variable
+that it initializes, of the parameter whose argument it is, or of the result that it is
+returned as. This is the rule that the language has today for `String` and `NativeString`.
+
+Where the context asks for none of the three, as in `let name = "sky";` or for an argument of
+a parameter whose type is a generic parameter, the language version of the module that
+contains the literal decides:
+
+| Language version | The type of the literal |
+| --- | --- |
+| before Slang 202c | `String`, as today |
+| Slang 202c and later | `StaticString` |
+
+The rule is the same in host code and in shader code. In a module of Slang 202c, a variable
+that is declared without a type and with a literal as its initial value holds a static string.
+A generic function that is called with a literal is specialized for `StaticString`, which
+then has to meet the constraints of the generic parameter ([G4]). When a call infers one type
+argument from a literal and from a value of the type `String`, as `name == "sky"` does for an
+operator that compares two values of one type, the type argument is `String` and the literal
+converts to it ([C2]). Host code that wants a string names the type:
+
+```slang
+// A module of Slang 202c, compiled for the host.
+var name = "sky";               // a static string
+name = readName();              // error: a `String` is not a static string ([C4])
+
+String title = "sky";           // a string
+title = readName();             // replaces the string
+var label = String("sky");      // a string as well
+```
+
+**[C2] `StaticString` to `String`.** A static string converts implicitly to `String`. In host
+code the result is a new string whose bytes are a copy of the text, and [C5] of SP #046 says
+what making it may cost. In shader code the conversion does nothing ([G1]).
+
+**[C3] `StaticString` to `NativeString`.** A static string converts implicitly to
+`NativeString`, wherever a `NativeString` can be used. The result is the `NativeString` that
+a string literal with the same text is. On a target that has string data, it points to the
+bytes of the text, followed by a zero byte, and the conversion costs nothing when the program
+runs. The pointer is valid for as long as the program runs, and the program must not write
+through it.
+
+**[C4] `String` to `StaticString`.** In shader code a value of the type `String` is a static
+string ([G1]), and it converts implicitly to `StaticString`. The conversion does nothing.
+
+In host code a `String` is a string that the program computes, which is not the text of a
+literal ([O1]), so the conversion is an error. It is valid only where the `String` is a
+literal that [C1] has made a `String`: for the literal itself, and for the name of a local
+variable that is declared with such a literal as its initial value and that is not assigned
+afterwards. The result is the static string that the literal makes. This keeps the code below
+valid in a module of a language version before Slang 202c. The conversion of every other
+`String` is an error in host code, which includes a parameter and the result of a function:
+
+```slang
+// A module of a language version before Slang 202c, compiled for the host.
+let name = "sky";                   // a `String` ([C1])
+let tag = getStringHash(name);      // converts `name`, which is the literal
+
+int tagOf(String text)
+{
+    return getStringHash(text);     // error: `text` is a string of the program
+}
+```
+
+The operands of a conditional expression are literals without a context, so the rule also
+decides the code below:
+
+```slang
+// A module of a language version before Slang 202c, compiled for the host.
+StaticString describe(bool lit)
+{
+    return lit ? "on" : "off";      // error
+}
+```
+
+The result type asks for a `StaticString`, but the context of the two literals is the
+conditional expression, which asks for no string type. Each literal is therefore a `String`
+([C1]), the conditional expression is a `String` that the program computes, and its conversion
+to the result type is an error. The function is valid in a module of Slang 202c, where the
+two literals are static strings, and in every language version when the literals have a
+context that names the type, as in [R3], where each of them initializes a `StaticString`
+variable.
+
+There is no conversion from `NativeString` to `StaticString`.
+
+**[C5] Overloads.** When the overloads of a function differ in the string type of a
+parameter, a string literal as the argument selects the overload whose parameter has the type
+that [C1] gives a literal without a context: `StaticString` in a module of Slang 202c, and
+`String` in a module of an earlier language version. Adding an overload that takes a
+`StaticString` to a function that takes a `String` therefore does not change the overload
+that the calls in existing modules select. A generic parameter takes the literal with the
+same type: in a module of Slang 202c, `f("sky")` selects `f<T>(T)` over `f(String)`, and `T`
+is `StaticString`.
+
+### Constants and default arguments
+
+**[S1]** A `static const` variable can have the type `StaticString`, in host code and in
+shader code. Its initial value is a string literal or the name of another such variable. This
+is how host code names a constant text, for which [V3] of SP #046 rules out
+`static const String`. On a target that has string data, a `static const` variable can also
+have a type that has `StaticString` as a part, such as an array of static strings or a struct
+with a field of the type.
+
+**[S2]** A parameter of the type `StaticString` can have a default argument, which is a string
+literal or the name of a `static const` variable of the type.
+
+### `String` in shader code
+
+**[G1] `String` stands for `StaticString`.** In shader code, a value of the type `String` is a
+static string. Wherever the type `String` appears in shader code, as the type of a variable, a
+parameter, a result, a field or an expression, as a part of another type or as a type
+argument, it stands for `StaticString`, and [O1] to [O3] and [R1] to [R3] hold for the value.
+This is the meaning that such code has today, and the rule holds in every language version. It
+is the reason why the conversion of [C2] does nothing in shader code and why the conversion of
+[C4] exists there.
+
+**[G2] Declarations with `String`.** The rule is about shader code that declares a variable,
+a parameter, a result of a function or a field whose type is `String`, or a type that has
+`String` as a part, such as `String[2]` and `Optional<String>`. The language version of the
+declaration decides whether the declaration is accepted:
+
+| Language version | The declaration in shader code |
+| --- | --- |
+| before Slang 202c | declares a static string ([G1]) |
+| Slang 202c | declares a static string ([G1]), and is deprecated: the compiler reports a warning |
+| Slang 202d and later | is an error |
+
+A declaration whose type is inferred counts when the inferred type is `String`. That is the
+case for `let name = "sky";` in a module of a language version before Slang 202c, where the
+declaration is accepted. In a module of Slang 202c and later, the same declaration declares a
+static string ([C1]), and the rule does not apply to it. It applies to
+`let name = legacyName();` when the result of `legacyName` has the type `String`. A
+struct is not a type that has `String` as a part because of its fields: the rule applies to
+the declaration of the field. The rule applies only when the declaration is compiled for a
+target that is not a host target, so a module can declare functions for the host that use
+`String`, beside functions for shaders that do not.
+
+The code below is shader code. It compiles in a module of a language version before
+Slang 202c, the compiler warns about the two declarations in a module of Slang 202c, and they
+are errors in a module of Slang 202d. Writing `StaticString` for `String` makes the code
+valid in every language version:
+
+```slang
+static const String kStage = "lighting";    // a static string
+
+int tag(String name)                        // `name` is a static string
+{
+    return getStringHash(name);             // converts by [C4]
+}
+```
+
+**[G3] Modules of different language versions.** [G2] applies to a declaration by the
+language version of the module that contains it, and not by the version of a module that uses
+it. A module of Slang 202d can therefore use shader code of a module of an earlier version
+that declares static strings with `String`. An argument for a parameter that such a module
+declares is a string literal or a static string, which converts by [C2]. A result or a
+constant that such a module declares converts to `StaticString` by [C4].
+
+**[G4] Other uses of `String`.** This proposal deprecates the declarations of [G2] and
+nothing else. An expression of the type `String`, a type argument `String` and an extension
+of `String` in shader code have the meaning that [G1] gives them, in every language version.
+
+[G1] says what a value of the type `String` is in shader code. It does not make the two names
+interchangeable: the compiler checks a module without knowing the targets that the module is
+compiled for later, so `String` and `StaticString` are two types for overload resolution,
+for the inference of type arguments and for conformances. An extension that makes `String`
+conform to an interface does not make `StaticString` conform to it. A module that passes
+static strings to generic code extends `StaticString`:
+
+```slang
+interface IPrintable { int getTag(); }
+
+extension String : IPrintable           // for callers that pass a `String`
+{
+    int getTag() { return getStringHash(this); }
+}
+
+extension StaticString : IPrintable     // for callers that pass a static string
+{
+    int getTag() { return getStringHash(this); }
+}
+
+int tagOf<T : IPrintable>(T value) { return value.getTag(); }
+
+// In a module of Slang 202c:
+let a = tagOf("depth");                 // `T` is `StaticString` ([C1])
+let b = tagOf<String>("depth");         // `T` is `String`: the literal has a context
+```
+
+**[G5] What shader code cannot do with a string.** The operations of a string that the
+program computes are not available in shader code, as today: the length of a string, which
+SP #046 replaces by `bytes.count`, the conversion from `NativeString` to `String`, and the
+declarations of SP #046 ([T1] of that proposal).
+
+**[G6] What this proposal does not change.** `NativeString` can be used in shader code as
+today, as the type of the format of `printf`. An attribute is not code that is compiled for a
+target: an attribute whose parameter has the type `String` takes a string literal as its
+argument, as today.
+
+**[G7] SP #046.** [T2] of SP #046 says that the proposal does not change how the type `String`
+and string literals can be used in code that is compiled for a target other than a host
+target. [G1] and [G2] of this proposal are that change.
+
+### What this proposal leaves out
+
+Each item below is left out to keep this proposal small, and not because it is unwanted. Later
+proposals can add them.
+
+- Operations whose result is a static string, such as the concatenation of two literals, a
+  part of a text, and a text that is formatted from constants, and operations on a static
+  string in shader code, such as the length of a text and a comparison of two texts. In host
+  code, SP #046 gives a static string the operations that read a text.
+- A static string as a value parameter of a generic declaration.
+- A static string as data on a target without string data: an array of static strings that is
+  indexed when the program runs, a field that is read, and a choice between two static strings
+  that is made when the program runs. They need a representation of a static string in a
+  program for such a target ([R2]).
+- A static string in the signature of a native function and as a parameter of an entry point
+  ([O3]).
+- A hash of a string that the program computes. On the host, a `String` is a key of a
+  dictionary through `IHashable` (SP #045).
+- A type of a user that a string literal converts to.
+- How an application gets the texts of the static strings that a program hashes. The
+  interface that the compiler has for it today is not changed.
+
+Alternatives Considered
+-----------------------
+
+**One type for both.** `String` could go on meaning the text of a literal in shader code and
+a value in host code. The Background section lists what does not fit. The cost grows with
+SP #046: every operation that the module `strings` adds is one more member of `String` that
+does not exist in shader code, and a library that is written for both kinds of code cannot
+say in a signature which kind of string a function takes.
+
+**A type that is defined by what the compiler knows.** An earlier version of this proposal
+called the type `StringLiteral` and defined its value as a text that is known when the
+program is compiled, on every target: every read of the text had to lead back to one literal,
+by the list that is now in [R2], in host code as well. The language has no notion of a value
+that is known when the program is compiled that a type could be built on. Whether the
+compiler knows a text was a property of an expression and of the calls that reach it, which
+is checked after functions are specialized and their calls are followed, and not a property of
+the type: two expressions of the same type differed in whether they could be hashed, a field
+and an element of an array of the type could be declared and not read, and a function with a
+parameter of the type could not call itself. This proposal defines the type by where its
+values come from instead. That a value is the text of a literal follows from the operations
+that the type has ([O1]), holds for every expression of the type, and needs no analysis. The
+list survives as what it always described: the uses that a target without a representation of
+the value can compile.
+
+**No new type: `NativeString` for the text of a literal.** On a target that has string data,
+a static string and a `NativeString` are the same pointer, so the type could be left out and
+a literal could be a `NativeString`. A `NativeString` is any pointer that the program has,
+including one that native code returned and that is valid only until the next call, or one
+that is null. A function that takes a `NativeString` cannot keep it without copying the bytes,
+and it cannot assume that it leads to a text. A `StaticString` promises both, which is what
+lets a program keep one in a `static const` variable or in a table for as long as it runs,
+and what lets `getStringHash` return for every value the integer of a literal. On a target
+without string data a `NativeString` is the format of `printf` and nothing else; the rule that
+a text has to lead back to a literal would again belong to no type, as it does for `String`
+today.
+
+**A modifier instead of a type.** The language has the modifier `constexpr` for a parameter
+whose argument has to be known when the program is compiled, and `constexpr String` could
+mark the text of a literal. A modifier of a parameter does not carry over to a result, to a
+variable, to a field or to a type argument, and `String` would keep its two meanings wherever
+the modifier cannot be written.
+
+**`String` as the type of a literal without a context.** A literal could keep the type
+`String` where its context asks for no type, in every language version, which is what Swift
+does. After `var name = "sky";` in host code the variable would then be a string, which is
+what a program that goes on to modify `name` wants. The price is paid in shader code and in
+code that is written for both kinds of target. In shader code of Slang 202d,
+`let name = "sky";` would be an error ([G2]) although nothing in it names `String`, and a
+generic function that is called with a literal would be specialized for `String`, the type
+that shader code is meant to leave behind. With [C1], a literal by itself never brings the
+type `String` into a program: a text that is written in the program stays a static string,
+which costs nothing when the program runs, until the program names the type `String`, and
+that is where a string is made ([C2]). The cost is that host code of Slang 202c writes
+`String name = "sky";` where it wrote `var name = "sky";`, and that generic code which takes
+literals needs a conformance of `StaticString` ([G4]). The compiler reports where a program
+has to change: an operation of a string on a static string, an assignment of a string to
+one, and a constraint that `StaticString` does not meet are errors.
+
+**`getStringHash` of a literal only, on every target.** `getStringHash` could require an
+operand that leads back to one literal also on a target that has string data, as it does
+today. A function such as `int tag(StaticString name)` would then be valid or not by its
+callers on every target, and a program could keep static strings in a table and not hash what
+it takes out of the table, although the bytes are at hand. With [H1], the integer of a text is
+the same whoever computes it, so a program for a target that has string data does not need to
+know which of the two happened.
+
+**An error without a deprecation.** `String` in shader code could become an error in
+Slang 202c at once. Shader code that hashes strings declares them as `String` today, because
+there is no other type. A language version in which the old spelling still compiles and the
+compiler points at each declaration lets a program move a module to the new version first and
+replace the types afterwards.
+
+**No removal.** [G2] could stop at the warning, or not exist, and `String` would remain a
+second spelling of `StaticString` in shader code. A reader of a signature could then still
+not tell which kind of string a function takes, and a module that is written for both kinds
+of code could declare a function that compiles for one of them only, without a diagnostic
+until it is used.
+
+**An overload of `getStringHash` instead of [C4].** `getStringHash(String)` could stay beside
+`getStringHash(StaticString)`, without a conversion from `String`. Shader code of an earlier
+language version could then not pass the texts of its literals to a function of a newer
+module that takes a `StaticString`, although the two types mean the same in that code. [C4]
+makes the two types convert in both directions exactly where [G1] makes them the same.
+
+**A representation on every target.** A static string could be an integer in a program for a
+target without string data, so that such a program could store static strings in arrays and
+choose between them as a program for a CPU target does. An integer that stands for a text
+needs a table that the compiler and the application share, and the conversion to
+`NativeString` would still need the text. [R2] does not rule such a representation out: a
+later proposal can make more expressions valid for those targets.

@@ -249,39 +249,35 @@ generic parameters, as in `where optional T : IBox<U>`.
 **[S4]** A parameter may have required and optional constraints at the same time, and any number
 of each.
 
-**[S5]** Optional constraints do not distinguish declarations. Two declarations that differ only
-in their optional constraints are in conflict in the same way as two declarations that do not
-differ at all, and a program must not contain both.
-
-### What an optional constraint means
-
-**[M1]** Once a reference has decided the optional constraints of a declaration, the declaration
-must mean the following for that reference. A constraint that is satisfied acts as a required
-constraint, and `T is I` is `true`. A constraint that is unsatisfied acts as if it had not been
-written, and `T is I` is `false`. A declaration with *n* optional constraints therefore stands
-for the 2<sup>n</sup> declarations that a programmer would otherwise write by hand.
-
-The remaining rules say what the body of the declaration is allowed to do before the decision is
-known, and how a reference makes the decision.
+**[S5]** Optional constraints are not used by the compiler to resolve overloaded declarations
+([V2]). Two declarations that differ only in their optional constraints are therefore in
+conflict in the same way as two declarations that do not differ at all, and a program must not
+contain both.
 
 ### Using the constraint inside the declaration
 
+A declaration with *n* optional constraints stands for the 2<sup>n</sup> declarations that a
+programmer would otherwise write by hand, one for every combination of constraints that are
+satisfied and unsatisfied. Its body is checked once, before any reference has decided the
+constraints. The rules of this section say what the body is allowed to do with a constraint
+whose decision is not known, and the next section says how a reference makes the decision.
+
 **[U1]** `T is I` is an expression of type `bool` when an optional constraint with subject `T`
-and interface `I` is in scope ([F1]). Its value must be the decision of that constraint.
+and interface `I` is in scope ([F1]). Its value must be `true` if the constraint is satisfied
+and `false` if it is unsatisfied.
 
-**[U2]** In `if (T is I) A else B`, the constraint `T : I` is established in `A`. To have this
-effect, the condition must be exactly this expression: a condition that combines it with
-anything else, such as `T is I && ready`, is evaluated as an ordinary `bool` expression and
-establishes nothing. Nothing is established in `B`. Checks may be nested to establish several
-constraints.
+**[U2]** `if (T is I) A else B` is dedicated syntax: its condition is the expression `T is I` of
+[U1] and nothing else. The constraint `T : I` is established in `A`, and nothing is established
+in `B`. No other form of the condition is recognized: a condition that is written in any other
+way establishes nothing. Checks may be nested to establish several constraints.
 
-The subject of the test is limited to the subject of an optional constraint that is in scope.
-The intended next step, which this proposal does not take, is to allow any type as the subject,
-as in `if (Wrapper<T> is IDroppable)` or `if (T[4] is IDifferentiable)`. Such a test would be
-decided in the way [R1] decides a constraint with that subject and interface: it would be `true`
-in case 1, forwarded in case 2 and `false` in case 3, and the `if` would establish the
-conformance in its block as [U2] says. Until then, a program gets the same effect from a helper
-generic with an optional constraint on a single parameter, as `printOne` in [P3] shows.
+The subject of this syntax is the subject of an optional constraint that is in scope. The
+future direction, which this proposal does not take, is to allow any type as the subject,
+as in `if (Wrapper<T> is IDroppable)` or `if (T[4] is IDifferentiable)`. The test is then
+decided in the way [R1] decides an optional constraint with that subject and interface: it is
+`true` in case 1, forwarded in case 2 and `false` in case 3, and the `if` establishes the
+conformance in `A`. Until then, a program gets the same effect from a helper generic with an
+optional constraint on a single parameter, as `printOne` in [P3] shows.
 
 **[U3]** In `A`, the constraint may be used for everything a required constraint can be used
 for: looking up the members of `I` on `T` and on values of type `T`, passing `T` where a generic
@@ -637,9 +633,9 @@ void discard<T : IResource>(inout T resource)
 
 **[A1]** A `[Differentiable]` function is differentiated with respect to a parameter, its result
 or `this` when the type of that value is differentiable. When the type is differentiable only
-through an optional constraint, [M1] applies: the value must be differentiated in the uses
-where the constraint is satisfied, and it must be treated as non-differentiable in the others.
-The signature of the derivative follows. For `apply` above,
+through an optional constraint, the value must be differentiated in the uses where the
+constraint is satisfied, and it must be treated as non-differentiable in the others. The
+signature of the derivative follows. For `apply` above,
 `fwd_diff(apply<float, float, Scale>)` takes differential pairs for `f` and `x`, and for a
 function object that takes an `int` the derivative takes a plain `int` for `x`.
 
@@ -662,6 +658,51 @@ is differentiable with respect to `x`. If the interface declares
 derivative depends on a constraint that is forwarded. The derivative may be named where the
 constraint has been checked with `if`, or where the reference decides it by case 1 or case 3 of
 [R1].
+
+Consider a differentiable function with one optional constraint, and three functions that name
+its derivative:
+
+```slang
+[Differentiable]
+float weigh<T>(T x, float w)
+    where optional T : IDifferentiable
+{ ... }
+
+void wrapper<T>(T x, float w)
+    where optional T : IDifferentiable
+{
+    // error: `T : IDifferentiable` is forwarded here, and the derivative takes `x` as a
+    // `DifferentialPair<T>` or as a `T` depending on it
+    let r = fwd_diff(weigh<T>)(x, diffPair(w));
+
+    if (T is IDifferentiable)
+    {
+        // OK: the constraint is established in this block (case 1)
+        let d = fwd_diff(weigh<T>)(diffPair(x), diffPair(w));
+    }
+}
+
+void concrete(float x, int n, float w)
+{
+    let a = fwd_diff(weigh<float>)(diffPair(x), diffPair(w));   // OK: case 1
+    let b = fwd_diff(weigh<int>)(n, diffPair(w));               // OK: case 3
+}
+
+void plain<T>(T x, float w)
+{
+    // OK: `plain` declares nothing about `T : IDifferentiable`, so the constraint is
+    // unsatisfied by case 3 ([R4]), and the derivative takes `x` as a `T`
+    let d = fwd_diff(weigh<T>)(x, diffPair(w));
+}
+```
+
+The first reference in `wrapper` forwards the constraint of `weigh`: it is decided where
+`wrapper` is used. The derivative takes `x` as a `DifferentialPair<T>` in the uses in which `T`
+is differentiable and as a `T` in the others, so the call has no single type that the body of
+`wrapper` could be checked against. In the other four references the decision is known where
+the reference is written: the constraint is established inside the `if`, `T` is a concrete type
+in `concrete`, and `plain` declares nothing about the constraint, so [R4] decides it as
+unsatisfied.
 
 ### The differentiable function interfaces
 
@@ -698,8 +739,9 @@ differential pair for it.
 
 - Optional equality constraints, and optional constraints whose subject is not a generic
   parameter or `This`, such as an associated type.
-- Conditions other than a single `T is I` whose subject is the subject of an optional constraint
-  in scope. The text after [U2] names the intended extension to any type as the subject.
+- A test in any form other than `if (T is I)`, and a test whose subject is not the subject of
+  an optional constraint in scope. The text after [U2] gives the future direction for the
+  subject.
 - The `as` operator. `if (T is I)` already covers what `as` would provide, and it also allows
   calling `[mutating]` methods.
 - Declarations that exist only when a constraint is satisfied, such as a field or an associated
@@ -711,23 +753,56 @@ differential pair for it.
 Alternatives Considered
 -----------------------
 
-**Deciding the constraint when the generic is specialized.** `releaseAny<File>` in [R4] would
-then call `drop`, as a C++ template would. The decision would depend on a type that is not known
-where the reference is checked, so the conformance would have to be found after checking: either
-every generic that reaches an optional constraint, directly or through the functions it calls,
-receives it as a hidden parameter, which makes the signature of a function depend on its body,
-or conformances are searched again once all types are known. Slang decides everything else about
-a generic body when the body is checked, and this proposal keeps it that way.
+**Naming an optional constraint.** A `where optional` clause gives every constraint a name, and
+the program tests the name instead of repeating the subject and the interface:
 
-**Letting [R4] apply to types as well.** This is the simplest rule to state. `Cache<File>` in
-[R5] would then hold a map that does not drop its keys, and two types that are both written
-`HashMap<File, int>` would not be assignable to each other. The section "A type is determined by
-its type arguments" shows why.
+```slang
+void release<T>(inout T value)
+    where optional T : IDroppable as droppable, IPrintable as printable
+{
+    if (satisfied(droppable))
+        value.drop();
+}
 
-**Passing a decision as a boolean next to a conformance.** The conformance would be meaningful
-only when the boolean is `true`, so the two values could disagree, and the boolean carries
-nothing that the conformance does not: `T is I` asks only whether a conformance is present.
-[F2] passes one value.
+interface ISized
+{
+    int getSize();
+}
+
+// `sum` adds its arguments.
+int totalSize<each T>(expand each T values)
+    where optional T : ISized as sized
+{
+    return sum(expand (satisfied(each sized) ? (each values).getSize() : 0));
+}
+
+interface IResource
+    where optional This : IDroppable as droppable
+{ ... }
+
+void discard<T : IResource>(inout T resource)
+{
+    if (satisfied(T.droppable))
+        resource.drop();
+}
+```
+
+Every interface of a clause gets a name of its own. `satisfied(w)` is recognized only as the
+whole condition of an `if` statement or of a conditional expression `?:`, and the constraint is
+established in the branch that is taken when it is satisfied. It is not supported as an operand
+of `&&` or of any other operator; a program that needs several constraints nests the `if`
+statements. The name of a constraint on a type pack stands for the constraints of all elements.
+It can be used only inside the pattern of an `expand`, where `each sized` is the constraint of
+the element that is being expanded and `satisfied(each sized)` tests it. The name of a
+constraint that an interface declares on `This` is reached through the conforming type, as in
+`T.droppable`, and the use names the interface as well when two interfaces of `T` declare the
+same name.
+
+A name refers directly to one constraint. The elements of a pack are tested without a helper
+generic ([P3]). A name also carries over to a subject that is not a generic parameter, such as
+`where optional Wrapper<T> : IDroppable as droppable`, when a later version allows one. The cost
+is one more naming syntax in the language. This proposal, as the first version of the feature,
+keeps `T is I`.
 
 **Making [R5] apply to functions as well.** Every generic function that calls a function with an
 optional constraint would have to declare that constraint, even when it has no interest in it. A
@@ -740,7 +815,8 @@ the `<T : ...>` position. Optionality is a property of the constraint, not of th
 the form in the `where` clause extends to other kinds of constraints later. The short form can
 be added as sugar.
 
-**An extension that implements the interface for every type**, as a Rust program would write:
+**A generic blanket extension that implements the interface for every type**, as a Rust program
+would write:
 
 ```slang
 extension<T> T : IDroppable
@@ -749,9 +825,11 @@ extension<T> T : IDroppable
 }
 ```
 
-The constraint can then be required unconditionally. Every type then has every such member,
-which is visible in completion and in overload resolution, and the approach has no answer for
-differentiation, where the question is whether a type has a differential at all.
+The constraint could then be required unconditionally. This alternative is rejected. An
+extension of this form adds its members to every type, so the set of declarations that a lookup
+has to search grows quickly. Slang supported extensions of this form in the past. They caused
+too many problems, the experience of implementing them was poor, and the language has abandoned
+the pattern.
 
 **Writing the optional constraint of an interface as an optional base**, as in
 `interface IResource : optional IDroppable`. It reads well for `This`, and it is a second syntax

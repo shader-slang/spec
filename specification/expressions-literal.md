@@ -165,11 +165,10 @@ the special cases listed above (for example, the `int` row also accepts `2147483
                         //                                     overflows on 32-bit)
 ```
 
-> 📝 **Remark 1:** Hexadecimal, binary, and octal literals whose deduced type is unsigned (`uint` or
-> `uint64_t`) and that have no `U` or `Z` suffix may be implicitly converted to the corresponding signed
-> integer type without triggering a narrowing-conversion warning. This allows expressions such as
-> `int x = 0xFFFFFFFF;`. The binary representation is not changed by the conversion. See
-> [expression type conversions](expressions-conversions.md) for details.
+> 📝 **Remark 1:** As long as the bit representation does not change, hexadecimal, binary, and octal literals
+> that have no `U` or `Z` suffix may be implicitly converted to a same-width or narrower integer type without
+> a diagnostic. This allows expressions such as `int x = 0xFFFFFFFF; int8_t y = 0x89;`. See
+> [implicit type conversion](expressions-conversions.md#implicit-type-conversion) for details.
 
 > 📝 **Remark 2:** Integer literal types follow the C++11 rules, with additional special-case handling for
 > minimum integer values preceded by unary minus.

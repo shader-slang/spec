@@ -249,52 +249,70 @@ void main(uint3 tid : SV_DispatchThreadID)
 Implicit type conversion occurs when the type of a value does not match the required type, a conversion to the
 required type exists, and that conversion is allowed to be applied implicitly.
 
-The following implicit type conversions are allowed:
+The following table lists implicit conversions in Slang. The first matching row determines the outcome. The
+columns give the outcome in each language version, where _ok_ means that the conversion is allowed without a
+diagnostic.
 
-- `bool` to an integer type
-- integer type to a wider integer type, same signedness (integer widening)
-- `half` to `float`
-- scalar `T` to `vector<T,N>` (where `N` is any legal value)
-- scalar `T` to `matrix<T,R,C>` (where `R` and `C` are any legal values)
-- `vector<T,N>` to `vector<U,N>` where conversion `T` &rarr; `U` is allowed
-- `matrix<T,R,C>` to `matrix<U,R,C>` where conversion `T` &rarr; `U` is allowed
-- a type to an interface it conforms to
-- `none` or a value of `T` to `Optional<T>`
-- `nullptr` to any pointer type
-- sized array to unsized array of the same element type
-- `enum` type to its tag type
-- an initializer list to a type with an initializer that accepts the arguments in the list
+| Implicit conversion                                                  | 2018–2026                                     | 202c                                          | 202d (proposed)                               |
+|----------------------------------------------------------------------|-----------------------------------------------|-----------------------------------------------|-----------------------------------------------|
+| conversions to `intptr_t` and `uintptr_t`                            | warning (6)                                   | warning (6)                                   | error (6)                                     |
+| conversions from `intptr_t` and `uintptr_t`                          | warning                                       | warning                                       | error                                         |
+| `bool` to an integer type                                            | ok                                            | warning                                       | error                                         |
+| `bool` to a floating-point type                                      | warning                                       | warning                                       | error                                         |
+| integer type to `bool`                                               | warning                                       | warning                                       | error                                         |
+| integer type to a narrower integer type                              | warning (1)                                   | warning (2)                                   | error (2)                                     |
+| integer type to a same-width integer type with different signedness  | ok (3)                                        | warning (2)                                   | error (2)                                     |
+| signed integer type to a wider unsigned integer type                 | warning (1)                                   | warning (2)                                   | error (2)                                     |
+| unsigned integer type to a wider signed integer type                 | ok                                            | ok                                            | ok                                            |
+| integer type to a wider integer type, same signedness                | ok                                            | ok                                            | ok                                            |
+| `int`/`uint` to `float`                                              | ok (5)                                        | warning (2)                                   | error (2)                                     |
+| integer type other than `int`/`uint` to `float`                      | warning (2)                                   | warning (2)                                   | error (2)                                     |
+| integer type to a floating-point type other than `float`             | warning (2)                                   | warning (2)                                   | error (2)                                     |
+| floating-point type to `bool` or an integer type                     | warning                                       | warning                                       | error                                         |
+| narrowing floating-point type conversion                             | warning                                       | warning                                       | error                                         |
+| floating-point type to `double` in an operand or invocation argument | warning (4)                                   | warning                                       | warning                                       |
+| non-narrowing floating-point type conversion                         | ok                                            | ok                                            | ok                                            |
+| vector to vector, matrix to matrix (same shape)                      | same as the element type conversion           | same as the element type conversion           | same as the element type conversion           |
+| scalar to vector, scalar to matrix                                   | same as the scalar to element type conversion | same as the scalar to element type conversion | same as the scalar to element type conversion |
+| `enum` type to its tag type                                          | ok                                            | ok                                            | ok                                            |
+| `nullptr` to any pointer type                                        | ok                                            | ok                                            | ok                                            |
+| `none` or a value of `T` to `Optional<T>`                            | ok                                            | ok                                            | ok                                            |
+| sized array to unsized array of the same element type                | ok                                            | ok                                            | ok                                            |
+| a type to an interface it conforms to                                | ok                                            | ok                                            | ok                                            |
 
-The following implicit type conversions are allowed but not recommended. A cell marked "after GitHub issue
-#NNNNN" describes the intended behavior tracked by that issue.
+Notes:
 
-| Conversion                                                          | Compiler diagnostic                                                                                                                              |
-|---------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------|
-| `bool` to a floating-point type                                     | warning                                                                                                                                          |
-| integer type to a `bool`                                            | warning                                                                                                                                          |
-| integer type to a narrower integer type                             | warning, unless the source is a literal with no precision loss (after GitHub issue [#10516](https://github.com/shader-slang/slang/issues/10516)) |
-| integer type to a same-width integer type with different signedness | opt-in warning (after GitHub issue [#12928](https://github.com/shader-slang/slang/issues/12928))                                                 |
-| integer type to `half`                                              | warning, unless the source is a literal with no precision loss (after GitHub issue [#12979](https://github.com/shader-slang/slang/issues/12979)) |
-| integer type to `float` or `double`                                 | warning, unless the source is a literal with no precision loss (after GitHub issue [#12929](https://github.com/shader-slang/slang/issues/12929)) |
-| floating-point type to a `bool`                                     | warning                                                                                                                                          |
-| floating-point type to an integer type                              | warning                                                                                                                                          |
-| floating-point type to a narrower floating-point type               | warning                                                                                                                                          |
-| `float` to `double` (potential unintended performance issue)        | warning, function-call arguments only, literals exempted                                                                                         |
-| vector to vector, matrix to matrix                                  | same as the element type conversion                                                                                                              |
-| `vector<float,N>` to `vector<double,N>`                             | same as the scalar case above (after GitHub issue [#12930](https://github.com/shader-slang/slang/issues/12930))                                  |
-| `matrix<float,R,C>` to `matrix<double,R,C>`                         | same as the scalar case above (after GitHub issue [#12930](https://github.com/shader-slang/slang/issues/12930))                                  |
+1. The conversion is not diagnosed when the source is a
+   [compile-time constant](expressions-evaluation-classes.md#evaluation-classes) and its value _v_ is
+   representable in the destination type's width as either a signed or an unsigned integer, that is,
+   −2^(N−1) ≤ _v_ ≤ 2^N − 1 for an N-bit destination. For example: `int8_t ok1 = 254; uint16_t ok2 = -29873;`
+   are allowed, while `uint8_t diagnosed1 = -129; int16_t diagnosed2 = 65537;` are diagnosed.
+2. The conversion is not diagnosed when either of the following applies:
+   1. The source is a [compile-time constant](expressions-evaluation-classes.md#evaluation-classes) whose
+      value is unchanged by the conversion. For example: `uint8_t sum = 1 + 2;` is allowed. Note that `1 + 2`
+      has type `int`.
+   2. The source is a binary, octal, or hexadecimal integer literal without a `U` or `Z` suffix, and the
+      conversion does not change its bit representation. For example, in Slang 202c and later,
+      `int ok = 0x81818181;` is not diagnosed, while `int diagnosed = 2172748161;` is, even though the value
+      is the same in both declarations. Note that `0x81818181` has type `uint`, and `2172748161` has type
+      `int64_t`.
+3. Diagnosed by an opt-in warning once GitHub issue
+   [#12928](https://github.com/shader-slang/slang/issues/12928) is implemented.
+4. Literals of type `float` are exempt. For example: `double d = 123.0fl; d += 5.0;` is allowed, while
+   `d += 5.0h;` is diagnosed. Note that `5.0` has type `float`, and `5.0h` has type `half`.
+5. The conversion is diagnosed when the source is a
+   [compile-time constant](expressions-evaluation-classes.md#evaluation-classes) whose value changes in the
+   conversion. For example: `float f = 16777217;` is diagnosed, since 16777217 cannot be represented exactly
+   as a `float`.
+6. The conversion is not diagnosed when the source is an unsuffixed integer literal with the value 0. For
+   example: `uintptr_t rawPtrValue = 0;` is allowed.
 
-Where the table says "unless the source is a literal with no precision loss", the conversion is not diagnosed
-when the source is a literal and the value is unchanged by the conversion.
-
-When the source is a binary, octal, or hexadecimal integer literal converted to an integer type, precision is
-considered lost only when set bits are dropped. This allows expressions such as `int16_t v = 0x8000`, where
-the literal value is technically out of range but only unset bits are dropped in truncation. (After GitHub
-issue [#10516](https://github.com/shader-slang/slang/issues/10516).)
+In addition, an untyped initializer list can be converted to a type that accepts the initializer list as its
+initializer.
 
 Finally, one implicit conversion exists **only as a source-compatibility feature for the HLSL-flavored
-dialect** and is intentionally kept out of the lists above. It is more restricted than the not-recommended
-cases: it is unavailable in Slang-dialect code entirely, and is provided only so that existing HLSL shaders
+dialect** and is intentionally kept out of the table above. It is more restricted than the conversions in the
+table: it is unavailable in Slang-dialect code entirely, and is provided only so that existing HLSL shaders
 that rely on an enum decaying to an arithmetic value continue to compile.
 
 - An **unscoped** `enum` (one made unscoped by `-unscoped-enum` or an explicit `[UnscopedEnum]`), in a `.hlsl`
@@ -302,7 +320,7 @@ that rely on an enum decaying to an arithmetic value continue to compile.
   convert to, performed as `enum` &rarr; tag type &rarr; destination. This does not apply to scoped enums, to
   `enum class`, or to any enum in a Slang-dialect translation unit.
 
-> 📝 **Remark:** Some common contexts for implicit type conversions:
+> 📝 **Remark 1:** Some common contexts for implicit type conversions:
 >
 > - Assigning a value of one type to a variable of another type
 > - [Function call](expressions-operators.md#call-expression) where the argument type does not match the
@@ -311,6 +329,27 @@ that rely on an enum decaying to an arithmetic value continue to compile.
 >   parameter type
 > - [Generic argument application](generics.md) where the argument type does not match the generic parameter
 >   type
+
+> 📝 **Remark 2:** Some rationale for the implicit conversion rules:
+>
+> - Implicit conversions should be safe. Explicit conversions should be used when the conversion may be
+>   surprising.
+> - Range-narrowing conversions should be diagnosed in general, since these conversions may change the value.
+> - Range-widening conversions should be allowed by default. The exceptions are (1) floating-point to `double`
+>   conversions in operands and call arguments, which can have an unexpected performance impact;
+>   (2) integer-to-floating-point conversions, since these are often bugs in the code; and (3) conversions
+>   from `bool` to other types, since these are often bugs in the code, too. Besides, the only
+>   integer-to-floating-point conversions that are always exact are 8-bit integers to `half`, integers of at
+>   most 16 bits to `float`, and integers of at most 32 bits to `double`.
+> - Conversions of integer values known at compile time to any integer or floating-point type should be
+>   allowed as long as the value does not change in the conversion.
+> - Binary/octal/hexadecimal literals should be convertible to integer types with different signedness when
+>   the bit representation does not change.
+> - Slang 2018–2026 is more relaxed than desirable: some conversions that should be diagnosed are allowed,
+>   because new warnings would be too noisy for existing applications.
+> - Slang 202c makes all problematic conversions warnings, and Slang 202d (proposed) makes them errors. Slang
+>   202c provides a transition period for migration. The floating-point to `double` warning stays a
+>   suppressible warning in Slang 202d, because the value does not change in the conversion.
 
 > ⚠️ **Warning:** The `T` &rarr; `vector<T,2>` implicit conversion is why, in Slang 2025 and earlier,
 > `vector<T,4>` accepted the three-component initializers `(vector<T,2>, T)` and `(T, vector<T,2>)` with

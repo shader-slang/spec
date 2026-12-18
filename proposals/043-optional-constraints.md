@@ -398,9 +398,7 @@ block of an `if (T is I)` uses that conformance.
 
 **[F3]** The decision of a forwarded constraint must be the optional conformance that the
 derivation of [F1] gives when it is applied to the optional conformances in scope. A step gives
-a conformance if every conformance that it needs is present, and *none* otherwise. If `S : I`
-can be derived in more than one way, the decision is a conformance if one of the derivations
-gives one.
+a conformance if every conformance that it needs is present, and *none* otherwise.
 
 A decision is one value. It is not accompanied by a flag that says whether the constraint is
 satisfied, so the condition under which a forwarded constraint is satisfied and the conformance
@@ -410,6 +408,81 @@ the compiler knows every optional conformance: `T is I` is a constant, and a blo
 constraint is unsatisfied costs nothing when the program runs. In code that is not specialized,
 an optional conformance is passed at run time in the way a conformance is, and `T is I` compares
 it with *none*.
+
+**[F4]** If `S : I` can be derived in more than one way, the reference must use a derivation
+that is at least as general as every other one: each optional constraint that it relies on can
+itself be derived, by the steps of [F1], from the optional constraints that the other
+derivation relies on. A program must not contain a reference for which no derivation is of this
+kind.
+
+Consider this example:
+
+```slang
+interface IDroppable
+{
+    [mutating] void drop();
+}
+
+interface IFile : IDroppable {}
+interface ISocket : IDroppable {}
+
+struct Log : IFile                  // a file
+{
+    [mutating] void drop() { ... }
+}
+
+struct Tcp : ISocket                // a socket
+{
+    [mutating] void drop() { ... }
+}
+
+struct Pipe : IFile, ISocket        // both
+{
+    [mutating] void drop() { ... }
+}
+
+void release<T>(inout T value)
+    where optional T : IDroppable
+{
+    if (T is IDroppable)
+        value.drop();
+}
+
+void close<T>(inout T value)
+    where optional T : IFile
+    where optional T : ISocket
+{
+    release(value);     // error: `T : IDroppable` follows from `T : IFile`
+                        // and, separately, from `T : ISocket`
+}
+
+void closeDroppable<T>(inout T value)
+    where optional T : IDroppable
+    where optional T : IFile
+    where optional T : ISocket
+{
+    release(value);     // OK: forwarded from `T : IDroppable`
+}
+```
+
+The call in `close` has to decide `T : IDroppable`. Two derivations give it: one takes it from
+`T : IFile` by inheritance, the other from `T : ISocket` by inheritance. The first gives a
+conformance for `Log` and for `Pipe`, the second for `Tcp` and for `Pipe`. A decision is one
+optional conformance ([F2]), computed by one derivation. If the call used the first derivation,
+`close` would not drop a `Tcp`, although `Tcp` is droppable; if it used the second, `close`
+would not drop a `Log`; and if the compiler picked whichever constraint is written first, the
+behavior of `close` would change when its two `where` clauses are exchanged. A decision that is
+right for all three types would have to try one derivation and then the other when the program
+runs, which is a kind of conformance that Slang does not have. This proposal does not add one,
+so the call is an error: neither derivation is as general as the other, because a file is not
+necessarily a socket and a socket is not necessarily a file.
+
+In `closeDroppable`, the constraint `T : IDroppable` in scope is a third derivation, and it is
+at least as general as the other two: `T : IDroppable` can be derived from `T : IFile`, and
+from `T : ISocket`, by inheritance. Whenever one of the other derivations gives a conformance,
+this one does as well. The call uses it, and `closeDroppable` drops a `Log`, a `Tcp` and a
+`Pipe`. A generic that meets this error declares the optional constraint that the reference
+needs.
 
 ### A type is determined by its type arguments
 
@@ -477,7 +550,12 @@ A program must not contain a reference to a generic type in which
   parameters give an `S` that conforms to `I` through it; or
 - an optional constraint is forwarded, and the derivation applies the inheritance step of [F1]
   to a constraint in scope, so that it takes a conformance such as `K : IBase` from
-  `where optional K : IDerived`.
+  `where optional K : IDerived`; or
+- an optional constraint is forwarded, and a conformance that a type or an extension declares,
+  and that is visible at the reference, can apply where the derivation gives *none*: some types
+  substituted for the generic parameters of the declarations around the reference give an `S`
+  that conforms to `I` through it, and leave an optional constraint that the derivation relies
+  on unsatisfied.
 
 The rule covers the types that the source names, including the target type of an extension, and
 the types of expressions, such as the result type of a call. It applies in the same way to a use
@@ -574,6 +652,146 @@ argument, `Pool` would decide `K : IDroppable` as unsatisfied, and a reference t
 `where optional K : IDroppable` as well. A call is allowed to forward a constraint in this way,
 because [R4] already lets a call take the unsatisfied behavior for a conformance that the
 generic does not declare.
+
+The third form concerns a type that can conform to the interface through more than one declared
+conformance. Consider this example:
+
+```slang
+interface IDroppable
+{
+    [mutating] void drop();
+}
+
+interface IResettable : IDroppable
+{
+    [mutating] void reset();
+}
+
+struct File : IDroppable            // droppable, not resettable
+{
+    [mutating] void drop() { ... }
+}
+
+struct Wrapper<T>
+{
+    T value;
+}
+
+// (1) `Wrapper<T>` is resettable, and therefore droppable, when `T` is resettable.
+extension<T> Wrapper<T> : IResettable
+    where T : IResettable
+{
+    [mutating] void reset() { value.reset(); }
+}
+
+// (2) `Wrapper<T>` is droppable when `T` is droppable.
+extension<T> Wrapper<T> : IDroppable
+    where T : IDroppable
+{
+    [mutating] void drop() { value.drop(); }
+}
+
+struct HashMap<K, V>
+    where optional K : IDroppable
+{
+    ...     // drops a key when it erases an entry, if `K is IDroppable`
+}
+
+struct Pool<K>
+    where optional K : IResettable
+{
+    HashMap<Wrapper<K>, int> map;   // error: extension (2) can apply where
+                                    // `K : IResettable` is unsatisfied
+}
+
+struct DroppablePool<K>
+    where optional K : IResettable
+    where optional K : IDroppable
+{
+    HashMap<Wrapper<K>, int> map;   // OK: forwarded from `K : IDroppable` through extension (2)
+}
+
+void test(Pool<File> pool)
+{
+    HashMap<Wrapper<File>, int> map = pool.map;
+}
+```
+
+The field of `Pool` has to decide `Wrapper<K> : IDroppable`. The only optional constraint in
+scope is `K : IResettable`, and [F1] derives the conformance from it: extension (1) gives
+`Wrapper<K> : IResettable`, and inheritance gives `Wrapper<K> : IDroppable`. This derivation
+gives a conformance in the uses of `Pool` in which `K` is resettable, and *none* in all others.
+`Wrapper<K>` is droppable for more type arguments than these, because extension (2) makes it
+droppable whenever `K` is droppable. `File` is droppable and not resettable. In `Pool<File>`,
+the derivation gives *none*, so the field is a `HashMap<Wrapper<File>, int>` that does not drop
+its keys. The variable in `test` is written outside of `Pool`, where `Wrapper<File>` conforms
+to `IDroppable` through extension (2), so it is a `HashMap<Wrapper<File>, int>` that does. The
+root cause is that the derivation follows one declared conformance, while the type argument can
+conform through another one that the derivation does not account for.
+
+`DroppablePool` declares `K : IDroppable` as optional as well. The derivation through
+extension (2) relies on that constraint alone. It is at least as general as the derivation
+through extension (1), because `K : IDroppable` follows from `K : IResettable`, so the reference
+uses it ([F4]). Each extension applies only to a `K` that is droppable, and for such a `K` this
+derivation gives a conformance. No declared conformance applies where it gives *none*, and the
+field has the type that its name denotes outside of `DroppablePool`, whether `K` is `File`, a
+resettable type, or `int`.
+
+Declaring a constraint does not help when a conformance applies to type arguments that no
+constraint on the generic parameter describes:
+
+```slang
+interface IDroppable
+{
+    [mutating] void drop();
+}
+
+struct Wrapper<T>
+{
+    T value;
+}
+
+// (1) `Wrapper<T>` is droppable when `T` is droppable.
+extension<T> Wrapper<T> : IDroppable
+    where T : IDroppable
+{
+    [mutating] void drop() { value.drop(); }
+}
+
+// (2) `Wrapper<int>` is droppable, although `int` is not.
+extension Wrapper<int> : IDroppable
+{
+    [mutating] void drop() { ... }
+}
+
+struct HashMap<K, V>
+    where optional K : IDroppable
+{
+    ...     // drops a key when it erases an entry, if `K is IDroppable`
+}
+
+struct Cache<K>
+    where optional K : IDroppable
+{
+    HashMap<Wrapper<K>, int> map;   // error: extension (2) can apply where
+                                    // `K : IDroppable` is unsatisfied
+}
+
+void test(Cache<int> cache)
+{
+    HashMap<Wrapper<int>, int> map = cache.map;
+}
+```
+
+The derivation in `Cache` goes through extension (1) and relies on `K : IDroppable`. `int` is
+not droppable, so in `Cache<int>` the derivation gives *none* and the field is a map that does
+not drop its keys. Outside of `Cache`, `Wrapper<int>` conforms to `IDroppable` through
+extension (2), and the variable in `test` is a map that does. The root cause is the same as in
+`Pool`: the type argument conforms through a declared conformance that the derivation does not
+account for. Here, no constraint that `Cache` could declare on `K` describes the type arguments
+of extension (2), so `Cache` cannot forward the constraint. A program with these two extensions
+requires `K : IDroppable` in `Cache`, which makes `Cache<int>` an error and lets case 1 of [R1]
+decide the constraint.
 
 The target type of an extension is a reference to a type as well. An extension of a type that
 has optional constraints therefore declares these constraints again, as optional or as required,
@@ -892,6 +1110,13 @@ optional constraint would have to declare that constraint, even when it has no i
 generic helper that maps a function over an array would have to mention `IDifferentiable`
 because `map` is able to differentiate. For a call, the unsatisfied behavior is a sound and
 predictable default; for a type it is not, which is why the two are treated differently.
+
+**Letting a forwarded constraint try several derivations.** [F4] rejects a reference such as the
+one in `close`, where each of two derivations gives a conformance for type arguments that the
+other one does not cover. The decision could instead be a conformance that tries the derivations
+in turn when the program runs. It would be a new kind of conformance that nothing else in the
+language needs, and the generic can declare the constraint that the reference needs. It can be
+added later without changing the meaning of a program that is valid under this proposal.
 
 **Attaching `optional` to the interface, as in `T : maybe IFoo`.** It is shorter and works in
 the `<T : ...>` position. Optionality is a property of the constraint, not of the interface, and

@@ -6,8 +6,7 @@ is always the text of a string literal of the program: a string literal makes a 
 string*, and nothing else does. `getStringHash` takes a static string, a static string can be
 a `static const` variable, a parameter, a default argument, a result, a field and an element
 of an array, and it converts to `String` and to `NativeString`. The type is available in every
-language version and for every target. From Slang 202c on, the type of a string literal is
-`StaticString`.
+language version and for every target, and it is the type of a string literal.
 
 Status
 ------
@@ -115,9 +114,9 @@ format of `printf` and of `debugPrintfEXT`.
 This proposal follows Swift, in the name of the type as well: a second type stands for the
 text of a literal, a value of the type is data on a target that has the bytes, and no string
 that a program computes converts to it. It differs from Swift in the type of a string literal.
-In Swift a literal is a `String` unless its context asks for a `StaticString`. In Slang 202c
-the type of a literal is `StaticString`, and the literal converts to a `String` where the
-program asks for one ([C1], [C2]).
+In Swift a literal is a `String` unless its context asks for a `StaticString`. In Slang the
+type of a literal is `StaticString`, and the literal converts to a `String` where the program
+asks for one ([C1], [C2]).
 
 Proposed Approach
 -----------------
@@ -227,8 +226,21 @@ title += separator;             // the static string converts to a string
 ### The transition
 
 Existing code is not written for the goal. Device code declares the texts of its literals as
-`String`, because there has been no other type, and a string literal has the type `String`.
-The language reaches the goal in two language versions.
+`String`, because there has been no other type, and a string literal has had the type
+`String`. The language reaches the goal in three steps.
+
+**`StaticString` does not depend on the language version.** A module of every language
+version can name the type ([L1]), and in every module the type of a string literal is
+`StaticString` ([C1]), which converts to `String` where the program asks for a string ([C2]).
+One rule for every language version keeps a literal from having two types in one program. It
+changes the type of a literal that an existing module uses without a context, and [C6] lists
+the code that this affects.
+
+**Slang 202c deprecates `String` in device code.** A declaration with the type `String` in
+device code still declares a static string ([G1]), and the compiler reports that the
+declaration is deprecated ([G2]). In a module of an earlier language version, device code
+declares static strings with `String` without a warning. Host code uses `String` as a
+heap-allocated string today, and it goes on doing so.
 
 **Slang 202d removes the `String` of today.** Slang 202d is the name that this proposal uses
 for the language version after Slang 202c. From that version on, device code cannot declare a
@@ -236,37 +248,20 @@ for the language version after Slang 202c. From that version on, device code can
 `String` for, which is to pass on and to hash the text of a string literal, it does with
 `StaticString`.
 
-**Slang 202c is the version in between.** It has to do three things at once:
-
-1. *Introduce `StaticString`.* It is the type of a string literal ([C1]) and of the operand
-   of `getStringHash` ([H1]), so that new code is written the way it will stay. A module of
-   an earlier language version can name the type as well ([L1]).
-2. *Read the `String` of existing device code as `StaticString`, and warn about it.* A
-   declaration with the type `String` in device code still declares a static string ([G1]),
-   and the compiler reports that the declaration is deprecated ([G2]).
-3. *Keep compiling `String` for the host targets.* Host code uses `String` as a
-   heap-allocated string today, and it goes on doing so. A string literal converts to
-   `String` where the program names that type ([C2]).
-
-A module of a language version before Slang 202c compiles as it does today: a string literal
-has the type `String` there, and device code declares static strings with `String` without a
-warning.
-
 | | Before Slang 202c | Slang 202c | Slang 202d and later |
 | --- | --- | --- | --- |
-| The type of a string literal | `String` | `StaticString` | `StaticString` |
+| The type of a string literal | `StaticString` | `StaticString` | `StaticString` |
 | `String` in host code | a heap-allocated string | a heap-allocated string | a heap-allocated string |
 | A declaration with `String` in device code | a static string | a static string, with a warning | an error |
 
-These requirements are why this proposal has more rules than the goal needs. The second and
-the third one make the meaning of the name `String` depend on the target that the code is
-compiled for, and the compiler checks a module before it knows the target. `String` and
-`StaticString` are therefore two types that convert to each other ([C2], [C4]), and each
-conversion does nothing for one kind of target and makes a string, or is an error, for the
-other. The type of a string literal depends on the language version ([C1]), modules of
+The transition is why this proposal has more rules than the goal needs. While device code can
+declare a `String`, the meaning of the name depends on the target that the code is compiled
+for, and the compiler checks a module before it knows the target. `String` and `StaticString`
+are therefore two types that convert to each other ([C2], [C4]), and each conversion does
+nothing for one kind of target and makes a string, or is an error, for the other. Modules of
 different language versions have to work together ([G3]), and generic code sees two types
-where device code means one ([G4]). The rules [C4] and [G1] to [G4], and the language
-versions in [C1] and [C5], exist for the transition only.
+where device code means one ([G4]). The rules [C4] and [G1] to [G4] exist for the transition
+only.
 
 What a programmer needs to know:
 
@@ -275,8 +270,8 @@ What a programmer needs to know:
 - **There are three string types.** `StaticString` is the text of a string literal, on every
   target. `String` is a heap-allocated string that the program builds when it runs, on host
   targets. `NativeString` is the pointer to bytes that native code expects.
-- **The type of a string literal is `StaticString`**, from Slang 202c on. In a module of an
-  earlier language version it is `String`, as today.
+- **The type of a string literal is `StaticString`**, in every language version. The literal
+  converts to `String` and to `NativeString` where the program asks for one.
 - **A static string converts to `String` and to `NativeString`.** The conversion to `String`
   copies the bytes, and the conversion to `NativeString` costs nothing. A string that the
   program computes does not convert to a static string.
@@ -286,8 +281,8 @@ What a programmer needs to know:
 - **On a GPU target each use has to lead back to one literal**, through constants,
   variables that are written once, parameters and results.
 - **Host code names the type `String` where it wants a string.** `String name = "sky";`
-  declares a string that the program can modify. `var name = "sky";` declares a static string
-  in a module of Slang 202c.
+  declares a string that the program can modify. `var name = "sky";` declares a static
+  string.
 - **A constant text is a `static const StaticString`**, in host code and in device code.
 - **Device code uses `StaticString`.** Device code that declares the texts of its literals as
   `String` keeps working in the language versions before Slang 202c, gets a warning in
@@ -345,13 +340,17 @@ static string with the same text. The text does not change, and it exists for as
 program runs, so a static string is valid for as long as the program keeps it. Nothing owns
 the text, and nothing releases it.
 
-**[O3] The boundary of the program.** A program cannot receive a static string from outside,
-because nothing outside the program can promise that a value is the text of one of its
-literals. A parameter of an entry point, a global variable that is a parameter of the
-program, and a parameter or a result in the signature of a native function cannot have the
-type `StaticString`. A program that passes a text to native code converts it to a
-`NativeString` ([C3]). The language gives a static string no size and no layout that code
-outside the program could rely on.
+**[O3] The boundary of the program.** Nothing outside the program can promise that a value is
+the text of one of its literals. A parameter or a result in the signature of a native function
+cannot have the type `StaticString`, and a program that passes a text to native code converts
+it to a `NativeString` ([C3]). The language gives a static string no size and no layout that
+code outside the program could rely on.
+
+A parameter of an entry point and a global variable that is a parameter of the program get
+their values from outside the program as well. This proposal does not specify what such a
+parameter means when its type is `StaticString` or has `StaticString` as a part: an
+implementation may reject the declaration, and a program must not rely on the value that it
+receives there.
 
 ### Static strings when the program runs
 
@@ -476,39 +475,33 @@ five bytes in both calls, or the two bytes in the second one.
 
 ### Conversions
 
-**[C1] String literals.** The type of a string literal is `StaticString`. Where a `String` or
-a `NativeString` is expected, as the type of the variable that the literal initializes, of the
-parameter whose argument it is, or of the result that it is returned as, the literal converts
-to that type ([C2], [C3]).
+**[C1] String literals.** The type of a string literal is `StaticString`, in a module of every
+language version. Where a `String` or a `NativeString` is expected, as the type of the
+variable that the literal initializes, of the parameter whose argument it is, or of the result
+that it is returned as, the literal converts to that type ([C2], [C3]).
 
-A module of a language version before Slang 202c keeps the type that a string literal has
-today, so that its code keeps its meaning. The language version of the module that contains
-the literal decides:
-
-| Language version | The type of a string literal |
-| --- | --- |
-| before Slang 202c | `String`, as today |
-| Slang 202c and later | `StaticString` |
-
-A literal whose type is `String` converts to `NativeString` as it does today, and to
-`StaticString` by [C4].
-
-The rule is the same in host code and in device code. In a module of Slang 202c, a variable
-that is declared without a type and with a literal as its initial value holds a static string.
-A generic function that is called with a literal is specialized for `StaticString`, which
-then has to meet the constraints of the generic parameter ([G4]). When a call infers one type
-argument from a literal and from a value of the type `String`, as `name == "sky"` does for an
-operator that compares two values of one type, the type argument is `String` and the literal
-converts to it ([C2]). Host code that wants a string names the type:
+The rule is the same in host code and in device code. A variable that is declared without a
+type and with a literal as its initial value holds a static string, and a conditional
+expression whose two operands are literals is a static string. A generic function that is
+called with a literal is specialized for `StaticString`, which then has to meet the
+constraints of the generic parameter ([G4]). When a call infers one type argument from a
+literal and from a value of the type `String`, as `name == "sky"` does for an operator that
+compares two values of one type, the type argument is `String` and the literal converts to it
+([C2]). Host code that wants a string names the type:
 
 ```slang
-// A module of Slang 202c, compiled for the host.
+// Compiled for the host.
 var name = "sky";               // a static string
 name = readName();              // error: a `String` is not a static string ([C4])
 
 String title = "sky";           // a string
 title = readName();             // replaces the string
 var label = String("sky");      // a string as well
+
+StaticString describe(bool lit)
+{
+    return lit ? "on" : "off";  // a static string, selected when the program runs
+}
 ```
 
 **[C2] `StaticString` to `String`.** A static string converts implicitly to `String`. In host
@@ -527,50 +520,78 @@ string ([G1]), and it converts implicitly to `StaticString`. The conversion does
 
 In host code a `String` is a string that the program computes, which is not the text of a
 literal ([O1]), so the conversion is an error. It is valid only where the `String` is a string
-literal: a literal whose type is `String` ([C1]), or a literal that has been converted to
-`String` ([C2]). This holds for the literal itself, and for the name of a local variable that
-is declared with such a literal as its initial value and that is not assigned afterwards. The
-result is the static string that the literal makes. This exception keeps the code below valid
-in a module of a language version before Slang 202c. The conversion of every other `String`
-is an error in host code, which includes a parameter and the result of a function:
+literal that has been converted to `String` ([C2]). This holds for the literal itself, and for
+the name of a local variable that is declared with such a literal as its initial value and
+that is not assigned afterwards. The result is the static string that the literal makes. This
+exception keeps host code valid that declares the text of a literal as a `String` and hashes
+it. The conversion of every other `String` is an error in host code, which includes a
+parameter, the result of a function and a conditional expression:
 
 ```slang
-// A module of a language version before Slang 202c, compiled for the host.
-let name = "sky";                   // a `String` ([C1])
+// Compiled for the host.
+String name = "sky";                // a string that is made from a literal ([C2])
 let tag = getStringHash(name);      // converts `name`, which is the literal
 
 int tagOf(String text)
 {
     return getStringHash(text);     // error: `text` is a string of the program
 }
-```
 
-The rule also decides the code below:
-
-```slang
-// A module of a language version before Slang 202c, compiled for the host.
 StaticString describe(bool lit)
 {
-    return lit ? "on" : "off";      // error
+    String on = "on";
+    String off = "off";
+    return lit ? on : off;          // error: a string that the program selects
 }
 ```
 
-In such a module, each of the two literals has the type `String` ([C1]). What is converted to
-the result type is the conditional expression, which is neither a literal nor a variable that
-holds one: it is a `String` that the program computes, and its conversion is an error. The
-function is valid in a module of Slang 202c, where the two literals are static strings, and
-in every language version when each literal is converted by itself, as in [R3], where each of
-them initializes a `StaticString` variable.
+In `describe`, what is converted to the result type is the conditional expression, which is
+neither a literal nor a variable that holds one: it is a `String` that the program computes.
+The function is valid when the two variables are declared as `StaticString`, as in [R3], and
+when the operands are the literals themselves ([C1]).
 
 There is no conversion from `NativeString` to `StaticString`.
 
 **[C5] Overloads.** When the overloads of a function differ in the string type of a
 parameter, a string literal as the argument selects the overload whose parameter has the type
-of the literal ([C1]): `StaticString` in a module of Slang 202c, and `String` in a module of
-an earlier language version. Adding an overload that takes a `StaticString` to a function
-that takes a `String` therefore does not change the overload that the calls in existing
-modules select. A generic parameter takes the literal with the same type: in a module of
-Slang 202c, `f("sky")` selects `f<T>(T)` over `f(String)`, and `T` is `StaticString`.
+`StaticString`, which is the type of the literal ([C1]). A generic parameter takes the literal
+with the same type: `f("sky")` selects `f<T>(T)` over `f(String)`, and `T` is `StaticString`.
+
+**[C6] Existing code.** Before this proposal a string literal had the type `String`. A module
+that uses a literal without a context as a `String` is in error or changes its meaning, in
+every language version. Consider:
+
+```slang
+interface IPrintable { int getTag(); }
+
+extension String : IPrintable
+{
+    int getTag() { return 1; }
+}
+
+int tagOf<T : IPrintable>(T value) { return value.getTag(); }
+int tagOfValue(IPrintable value) { return value.getTag(); }
+
+int pick(String text) { return 1; }
+int pick<T>(T value) { return 2; }
+
+String readName();
+
+void use()
+{
+    let a = tagOf("sky");       // error: `T` is `StaticString`, which does not conform
+    let b = tagOfValue("sky");  // error: a `StaticString` is no `IPrintable`
+    let c = pick("sky");        // 2, where it was 1: the generic overload takes the literal
+
+    // In host code:
+    var name = "sky";           // a static string, where it was a string
+    name = readName();          // error: a `String` is not a static string ([C4])
+}
+```
+
+The module keeps its meaning when it names the type `String`, as in `String name = "sky";`,
+`tagOf<String>("sky")` and `pick(String("sky"))`. A module that passes literals to generic
+code extends `StaticString` with the conformance ([G4]).
 
 ### Constants and default arguments
 
@@ -605,11 +626,9 @@ declaration decides whether the declaration is accepted:
 | Slang 202c | declares a static string ([G1]), and is deprecated: the compiler reports a warning |
 | Slang 202d and later | is an error |
 
-A declaration whose type is inferred counts when the inferred type is `String`. That is the
-case for `let name = "sky";` in a module of a language version before Slang 202c, where the
-declaration is accepted. In a module of Slang 202c and later, the same declaration declares a
-static string ([C1]), and the rule does not apply to it. It applies to
-`let name = legacyName();` when the result of `legacyName` has the type `String`. A
+A declaration whose type is inferred counts when the inferred type is `String`.
+`let name = "sky";` declares a static string ([C1]), so the rule does not apply to it. It
+applies to `let name = legacyName();` when the result of `legacyName` has the type `String`. A
 struct is not a type that has `String` as a part because of its fields: the rule applies to
 the declaration of the field. The rule applies only when the declaration is compiled for a
 target that is not a host target, so a module can declare functions for the host that use
@@ -662,7 +681,6 @@ extension StaticString : IPrintable     // for callers that pass a static string
 
 int tagOf<T : IPrintable>(T value) { return value.getTag(); }
 
-// In a module of Slang 202c:
 let a = tagOf("depth");                 // `T` is `StaticString` ([C1])
 let b = tagOf<String>("depth");         // `T` is `String`: the literal converts ([C2])
 ```
@@ -695,8 +713,8 @@ proposals can add them.
   indexed when the program runs, a field that is read, and a choice between two static strings
   that is made when the program runs. They need a representation of a static string in a
   program for such a target ([R2]).
-- A static string in the signature of a native function and as a parameter of an entry point
-  ([O3]).
+- A static string in the signature of a native function, and the meaning of a static string
+  as a parameter of an entry point or of the program ([O3]).
 - A hash of a string that the program computes. On the host, a `String` is a key of a
   dictionary through `IHashable` (SP #045).
 - A type of a user that a string literal converts to.
@@ -755,11 +773,30 @@ generic function that is called with a literal would be specialized for `String`
 that device code is meant to leave behind. With [C1], a literal by itself never brings the
 type `String` into a program: a text that is written in the program stays a static string,
 which costs nothing when the program runs, until the program names the type `String`, and
-that is where a string is made ([C2]). The cost is that host code of Slang 202c writes
+that is where a string is made ([C2]). The cost is that host code writes
 `String name = "sky";` where it wrote `var name = "sky";`, and that generic code which takes
 literals needs a conformance of `StaticString` ([G4]). The compiler reports where a program
 has to change: an operation of a string on a static string, an assignment of a string to
 one, and a constraint that `StaticString` does not meet are errors.
+
+**The type of a string literal by language version.** A literal could have the type `String`
+in a module of a language version before Slang 202c and `StaticString` from Slang 202c on, so
+that no existing module changes ([C6]). An earlier version of this proposal did that. Every
+rule about literals then has two forms, and code that uses nothing but literals is in error in
+a module of an earlier language version where the same code is valid in a newer one. Consider,
+in host code:
+
+```slang
+StaticString describe(bool lit)
+{
+    return lit ? "on" : "off";
+}
+```
+
+With a literal that is a `String`, the conditional expression is a `String` that the program
+selects, and its conversion to `StaticString` is an error ([C4]), although both operands are
+literals. This proposal gives a literal one type, so the function is valid in every module,
+and the modules that [C6] describes change once.
 
 **`getStringHash` of a literal only, on every target.** `getStringHash` could require an
 operand that leads back to one literal also on a target that has string data, as it does

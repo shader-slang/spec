@@ -2,23 +2,17 @@ SP #046: The `strings` module
 =================
 
 This proposal adds a standard module, `strings`, with what code that runs on the host needs to
-work with text. The module gives `String` the operations of a text type: two strings can be
-compared and concatenated, and a string can be searched, taken apart and modified. The
-operations that only read a text are those of the interface `IStringView`, to which `String`,
-`StaticString` (SP #048), `NativeString` and the new type `SubString` conform. A parameter that
-only reads a text takes a value of any of these types, so a program passes a string literal or
-a part of a string without making a string for it. A `SubString` is a part of a text that
-shares its bytes, and it is what `substring` and `split` return. A program reads the contents
-of a text through two sequences, `bytes` and `codePoints`, so that it says in which unit it
-counts. The module adds `StringBuilder` for text that is put together piece by piece, the
-interface `IFormattable` with `toString()` and the function `String.format` to turn values
-into text, and the interface `IParsable` with `parse` to turn text into values. The proposal
-also says how a string is passed to native code and received from it.
-
-A string is a *value*, like a container of SP #045: a copy of a string has its own bytes, and a
-function cannot modify a string of its caller unless the caller passes it as `inout` or `out`.
-Copying a string takes constant time, because the bytes are copied only when one of the copies
-is modified afterwards.
+work with text. A `String` is a value that a program can compare, concatenate, search, take
+apart and modify, and a copy of a string has its own bytes, as a copy of a container of
+SP #045 has. An operation that only reads a text takes a value of any type that conforms to
+the interface `IStringView`: `String`, `StaticString` (SP #048), `NativeString`, and the new
+type `SubString`, a part of a text that shares its bytes. A string literal or a part of a
+string is therefore passed without making a string for it. A program reads the contents of a
+text through the sequences `bytes` and `codePoints`, which name the unit that it counts in.
+The module also has `StringBuilder`, the interface `IFormattable` with `toString()` and
+`String.format` to turn values into text, and the interface `IParsable` with `parse` to turn
+text into values, and the proposal says how a string is passed to native code and received
+from it.
 
 Status
 ------
